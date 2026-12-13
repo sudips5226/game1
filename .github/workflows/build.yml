@@ -1,0 +1,133 @@
+name: Build
+
+# Runs on every push to main, or by hand from the Actions tab ("Run workflow").
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # to publish the .ipa as a GitHub Release
+
+env:
+  GODOT_VERSION: "4.4.1"
+
+jobs:
+  # Plays whole bot-only matches on Linux, faster than real time.
+  # Fails if a script has an error, bots stop moving or fighting, or a match never ends.
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Godot
+        run: |
+          curl -sSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q godot.zip
+          mv "Godot_v${GODOT_VERSION}-stable_linux.x86_64" godot
+
+      - name: Import project
+        run: |
+          ./godot --headless --import 2>&1 | tee import.log
+          if grep -E "SCRIPT ERROR|Parse Error|Compile Error" import.log; then
+            echo "::error::Script errors found"; exit 1
+          fi
+
+      - name: Play bot-only matches
+        run: |
+          for seed in 1 2 3; do
+            echo "=== match with seed $seed ==="
+            timeout 300 ./godot --headless --fixed-fps 60 --path . --script res://tests/sim_test.gd \
+              -- --autoplay --kills=15 --seed=$seed 2>&1 | tee sim.log
+            grep -q "^PASS" sim.log
+            if grep -E "SCRIPT ERROR" sim.log; then
+              echo "::error::Script errors during the match"; exit 1
+            fi
+          done
+
+  # Exports the Xcode project with Godot and builds an unsigned .ipa for Sideloadly.
+  ios:
+    needs: test
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use the newest stable Xcode on the runner
+        run: |
+          LATEST=$(ls -d /Applications/Xcode_*.app | grep -viE "beta|rc|release_candidate" | sort -V | tail -1)
+          echo "Selecting $LATEST"
+          sudo xcode-select -s "$LATEST"
+          xcodebuild -version
+
+      - name: Cache Godot and the iOS export template
+        uses: actions/cache@v4
+        with:
+          path: ~/godot-cache
+          key: godot-${{ env.GODOT_VERSION }}-macos-ios
+
+      - name: Download Godot and the iOS export template
+        run: |
+          mkdir -p ~/godot-cache && cd ~/godot-cache
+          BASE="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
+          if [ ! -x Godot.app/Contents/MacOS/Godot ]; then
+            curl -sSL -o godot.zip "$BASE/Godot_v${GODOT_VERSION}-stable_macos.universal.zip"
+            unzip -q godot.zip && rm godot.zip
+          fi
+          if [ ! -f ios.zip ]; then
+            curl -sSL -o templates.tpz "$BASE/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+            unzip -q -j templates.tpz templates/ios.zip templates/version.txt && rm templates.tpz
+          fi
+          T="$HOME/Library/Application Support/Godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$T" && cp ios.zip version.txt "$T/"
+
+      - name: Export Xcode project
+        run: |
+          G=~/godot-cache/Godot.app/Contents/MacOS/Godot
+          $G --headless --import > import.log 2>&1 || true
+          mkdir -p build/ios
+          # export_project_only is on, so Godot writes the Xcode project and stops
+          $G --headless --export-release "iOS" build/ios/Warehouse.ipa 2>&1 | tail -20
+          test -d build/ios/Warehouse.xcodeproj
+
+      - name: Build unsigned app
+        run: |
+          set -o pipefail
+          xcodebuild -project build/ios/Warehouse.xcodeproj -scheme Warehouse \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build > build.log 2>&1 || { tail -80 build.log; exit 1; }
+          APP=$(find build/dd/Build/Products -maxdepth 2 -name "*.app" | head -1)
+          echo "Built $APP"
+          rm -rf Payload && mkdir Payload && cp -R "$APP" Payload/
+          zip -qry Warehouse-unsigned.ipa Payload
+          ls -lh Warehouse-unsigned.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Warehouse-unsigned-ipa
+          path: Warehouse-unsigned.ipa
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+
+      # Every successful build on main becomes a downloadable Release.
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Warehouse (build ${{ github.run_number }})
+          body: |
+            Unsigned iPhone build. Download **Warehouse-unsigned.ipa** below and install it with
+            Sideloadly using your Apple ID, the same way as UnboxR.
+          files: Warehouse-unsigned.ipa
+          make_latest: true

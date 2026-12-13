@@ -1,0 +1,67 @@
+# Warehouse
+
+A close-quarters 4 v 4 team deathmatch for iPhone, set in a warehouse. Built with Godot 4.
+This is the first playable test: gray boxes instead of real art, you and 3 bots against 4 bots, offline.
+
+**Goal of this version:** find out if moving and shooting feel good on a phone. Art, more weapons and
+offline play with friends come after that.
+
+## How to play
+
+First team to 30 kills wins, or the leader when the 5-minute clock runs out. You come back 3 seconds after
+dying, with a moment of spawn protection.
+
+| Touch (iPhone) | Keyboard and mouse (computer) |
+|---|---|
+| Left side: put your thumb down anywhere and drag to move | WASD |
+| Right side: drag to look around | Mouse (click to grab it, Esc to let go) |
+| **FIRE**: hold to shoot, drag on it to aim at the same time | Left click |
+| **R**: reload | R |
+| **AUTO**: auto-fire on/off (shoots by itself when the crosshair is on an enemy) | T |
+
+Aim assist gently pulls your aim towards an enemy near the crosshair while you're moving, looking or shooting.
+Headshots do double damage. Crates 1.2 m tall can be shot over; racks, containers and tall crates block bullets.
+
+## Install on your iPhone (no Mac needed)
+
+1. Open the repo's **Releases** and download the newest **Warehouse-unsigned.ipa**.
+2. Install it with **Sideloadly** using your Apple ID, the same way as UnboxR.
+
+Every push to `main` builds a new release automatically.
+
+## Play on a computer
+
+Install [Godot 4.4.1](https://godotengine.org/download/archive/4.4.1-stable/) (free), open this folder in it,
+and press Play (F5). Handy for checking changes without sideloading.
+
+## How the build works (`.github/workflows/build.yml`)
+
+- **test** (Linux): imports the project and plays three full bot-only matches faster than real time
+  (`tests/sim_test.gd`). It fails on any script error, if bots stop moving or fighting, or if a match never ends.
+- **ios** (Mac): Godot exports an Xcode project, Xcode builds it without signing, and the result is
+  published as `Warehouse-unsigned.ipa`.
+
+## Project layout
+
+```
+project.godot              engine settings (mobile renderer, landscape)
+export_presets.cfg         iPhone export settings
+scenes/main.tscn           the only scene; everything else is built in code
+scripts/
+  main.gd                  sets up a match: lights, map, 8 soldiers, camera, HUD
+  arena.gd                 the warehouse layout (mirrored so both teams get the same map), cover spots, navigation
+  soldier.gd               one soldier: movement, health, rifle
+  player_controller.gd     touch and keyboard controls, camera, aim assist, auto-fire
+  bot_brain.gd             bot AI: roam, fight, take cover when hurt, chase
+  match.gd                 scores, respawns, clock, end of match
+  hud.gd                   everything drawn on screen
+  los.gd, game_clock.gd    small helpers
+tests/sim_test.gd          automated bot-only match
+tools/screenshot.gd        saves screenshots of a bot match (needs a display)
+```
+
+## What's next
+
+1. Play-test the controls on a phone and tune them (sensitivity, aim assist, bot difficulty).
+2. Real art: soldier models with animations, guns, warehouse props.
+3. Offline multiplayer with friends' iPhones nearby, first over Wi-Fi or a hotspot, then without any network.
