@@ -6,6 +6,19 @@ This is the first playable test: gray boxes instead of real art, you and 3 bots 
 **Goal of this version:** find out if moving and shooting feel good on a phone. Art, more weapons and
 offline play with friends come after that.
 
+## Bots
+
+Bots don't all play at the same level. Every bot gets its own **skill** (aim, reaction time, turning speed)
+and **play style**, reshuffled every match:
+
+- **Rusher:** pushes into the enemy half and fights up close
+- **Holder:** guards a spot and doesn't chase far
+- **Flanker:** goes around the side lanes to hit you from an angle
+- **Careful:** keeps its distance and falls back to cover early
+
+The start menu's **Easy / Normal / Hard** shifts the whole mix up or down, but every difficulty still has
+weaker and stronger bots. The end screen shows each bot's skill, style and kills / deaths.
+
 ## How to play
 
 First team to 30 kills wins, or the leader when the 5-minute clock runs out. You come back 3 seconds after
@@ -52,7 +65,8 @@ scripts/
   arena.gd                 the warehouse layout (mirrored so both teams get the same map), cover spots, navigation
   soldier.gd               one soldier: movement, health, rifle
   player_controller.gd     touch and keyboard controls, camera, aim assist, auto-fire
-  bot_brain.gd             bot AI: roam, fight, take cover when hurt, chase
+  bot_brain.gd             bot AI: roam, fight, take cover when hurt, chase, per-style behaviour
+  bot_profiles.gd          skill ladders per difficulty and the four play styles
   match.gd                 scores, respawns, clock, end of match
   hud.gd                   everything drawn on screen
   los.gd, game_clock.gd    small helpers

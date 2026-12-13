@@ -6,6 +6,7 @@ extends Node3D
 ##   --kills=N         change the kill target
 ##   --seed=N          fixed random seed
 ##   --touch-ui        show the touch buttons even on a computer
+##   --difficulty=N    0 easy, 1 normal, 2 hard; skips the start menu
 
 const TEAM_SIZE := 4
 const BOT_NAMES := [
@@ -20,10 +21,14 @@ var controller: PlayerController
 var hud: Hud
 var autoplay := false
 var force_touch_ui := false
+var overview_camera: Camera3D
+
+const SETTINGS_PATH := "user://settings.cfg"
 
 
 func _ready() -> void:
 	var kills := 30
+	var difficulty := -1
 	for arg in OS.get_cmdline_user_args():
 		if arg == "--autoplay":
 			autoplay = true
@@ -31,6 +36,8 @@ func _ready() -> void:
 			kills = int(arg.get_slice("=", 1))
 		elif arg == "--touch-ui":
 			force_touch_ui = true
+		elif arg.begins_with("--difficulty="):
+			difficulty = clampi(int(arg.get_slice("=", 1)), 0, 2)
 		elif arg.begins_with("--seed="):
 			seed(int(arg.get_slice("=", 1)))
 
@@ -61,8 +68,7 @@ func _ready() -> void:
 			var brain := BotBrain.new()
 			brain.name = "Brain_" + s.name
 			add_child(brain)
-			# a mix of sharper and sloppier bots on both teams
-			brain.setup(s, match_node, arena, [1.1, 0.95, 0.85, 1.0][i])
+			brain.setup(s, match_node, arena)
 			match_node.brains[s] = brain
 
 	controller = PlayerController.new()
@@ -81,7 +87,53 @@ func _ready() -> void:
 	layer.add_child(hud)
 	hud.setup(controller, match_node)
 
+	# a view over the warehouse behind the start menu
+	overview_camera = Camera3D.new()
+	add_child(overview_camera)
+	overview_camera.look_at_from_position(Vector3(14, 13, -22), Vector3(0, 0, 0))
+	overview_camera.make_current()
+
+	if autoplay and difficulty < 0:
+		difficulty = 1
+	if difficulty >= 0:
+		start_match(difficulty)
+	else:
+		hud.show_menu(_load_difficulty())
+		hud.start_requested.connect(start_match)
+
+
+func start_match(difficulty: int) -> void:
+	_save_difficulty(difficulty)
+	match_node.difficulty = difficulty
+	# every bot gets its own skill and play style, reshuffled every match
+	for team in 2:
+		var team_bots: Array = []
+		for s in match_node.soldiers:
+			if s.team == team and match_node.brains.has(s):
+				team_bots.append(s)
+		var profiles := BotProfiles.make_team(difficulty, TEAM_SIZE)
+		if team == 0 and not autoplay:
+			profiles.pop_back()  # the player takes one slot on blue
+		for i in team_bots.size():
+			match_node.brains[team_bots[i]].apply_profile(profiles[i])
+	controller.camera.make_current()
 	match_node.start()
+
+
+func _load_difficulty() -> int:
+	var cfg := ConfigFile.new()
+	if cfg.load(SETTINGS_PATH) != OK:
+		return 1
+	return clampi(int(cfg.get_value("game", "difficulty", 1)), 0, 2)
+
+
+func _save_difficulty(difficulty: int) -> void:
+	if autoplay:
+		return
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS_PATH)
+	cfg.set_value("game", "difficulty", difficulty)
+	cfg.save(SETTINGS_PATH)
 
 
 func _build_environment() -> void:

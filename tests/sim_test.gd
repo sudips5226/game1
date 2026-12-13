@@ -67,6 +67,10 @@ func _finish() -> void:
 		if max_travel[s] > 8.0:
 			movers += 1
 	print("soldiers that moved more than 8 m: %d / %d" % [movers, m.soldiers.size()])
+	for s in m.soldiers:
+		var b: BotBrain = m.brains[s]
+		print("BOT %s team=%d skill=%.2f style=%s kills=%d deaths=%d" % [s.display_name, s.team, b.skill,
+			BotProfiles.STYLE_NAMES[b.style], m.kills.get(s, 0), m.deaths.get(s, 0)])
 
 	if nav_polys < 20:
 		failures.append("navigation mesh is missing or tiny")

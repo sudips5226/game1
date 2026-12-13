@@ -2,6 +2,12 @@ class_name BotBrain
 extends Node
 ## AI for one soldier: roam between cover spots, fight enemies it can see,
 ## fall back to cover when hurt, and chase the last place it saw or heard someone.
+##
+## Each bot has a skill (aim, reactions, turning) and a play style (see BotProfiles):
+##   Rusher  - pushes into the enemy half, fights up close, rarely retreats
+##   Holder  - picks a spot and guards it, doesn't chase far
+##   Flanker - goes around the side lanes to hit from an angle
+##   Careful - keeps its distance and falls back to cover early
 
 enum State { ROAM, ENGAGE, COVER, CHASE }
 
@@ -33,18 +39,25 @@ var cover_wait := 0.0
 var think_left := 0.0
 var stuck_check_pos := Vector3.ZERO
 var stuck_left := 1.5
-var skill := 1.0                 # 0.6 = sloppy, 1.0 = normal, 1.3 = sharp
+var skill := 1.0                 # 0.55 = beginner, 1.0 = average, 1.35 = sharp
+var style := BotProfiles.Style.CAREFUL
 var burst_left := 0.0
 var pause_left := 0.0
+var hold_left := 0.0
+var flank_point = null           # side point a flanker visits before the real target
+
+# Set by the play style
+var cover_health := 45.0         # falls back to cover below this health
+var push_distance := 22.0        # moves towards the enemy when farther than this
+var back_off_distance := 5.0     # backs away when closer than this
+var chase_range := 100.0         # won't chase someone farther than this
 
 
-func setup(p_soldier: Soldier, p_match: Node, p_arena: Arena, p_skill := 1.0) -> void:
+func setup(p_soldier: Soldier, p_match: Node, p_arena: Arena) -> void:
 	soldier = p_soldier
 	match_node = p_match
 	arena = p_arena
-	skill = p_skill
-	soldier.extra_spread_deg = lerpf(4.4, 2.6, clampf((skill - 0.6) / 0.7, 0.0, 1.0))
-	soldier.move_speed = 4.6
+	apply_profile({"skill": 1.0, "style": BotProfiles.Style.CAREFUL})
 	agent = NavigationAgent3D.new()
 	agent.path_desired_distance = 0.6
 	agent.target_desired_distance = 0.9
@@ -54,6 +67,36 @@ func setup(p_soldier: Soldier, p_match: Node, p_arena: Arena, p_skill := 1.0) ->
 	soldier.add_child(agent)
 	soldier.damaged.connect(_on_damaged)
 	think_left = randf() * THINK_INTERVAL
+
+
+func apply_profile(profile: Dictionary) -> void:
+	skill = profile.skill
+	style = profile.style
+	# beginners spray wide, sharp bots are tight
+	soldier.extra_spread_deg = lerpf(5.0, 1.6, BotProfiles.skill_fraction(skill))
+	match style:
+		BotProfiles.Style.RUSHER:
+			soldier.move_speed = 5.0
+			cover_health = 25.0
+			push_distance = 9.0
+			back_off_distance = 2.5
+		BotProfiles.Style.HOLDER:
+			soldier.move_speed = 4.3
+			cover_health = 50.0
+			push_distance = 1000.0  # never walks towards a fight
+			back_off_distance = 6.0
+			chase_range = 12.0
+		BotProfiles.Style.FLANKER:
+			soldier.move_speed = 4.9
+			cover_health = 40.0
+			push_distance = 18.0
+			back_off_distance = 5.0
+		_:
+			soldier.move_speed = 4.5
+			cover_health = 62.0
+			push_distance = 26.0
+			back_off_distance = 11.0
+			chase_range = 25.0
 
 
 func on_respawn() -> void:
@@ -131,12 +174,16 @@ func _think() -> void:
 	else:
 		target_visible = false
 
-	var hurt := soldier.health <= 45.0
+	var hurt := soldier.health <= cover_health
 	match state:
 		State.ENGAGE:
 			if not target_visible:
-				state = State.CHASE
-				_go_to(last_known_pos)
+				if last_known_pos.distance_to(soldier.global_position) < chase_range:
+					state = State.CHASE
+					_start_chase()
+				else:
+					state = State.ROAM
+					_pick_roam_target()
 			elif hurt and _try_take_cover():
 				state = State.COVER
 		State.COVER:
@@ -144,9 +191,10 @@ func _think() -> void:
 		_:
 			if target_visible:
 				state = State.ENGAGE
-			elif GameClock.now - last_known_time < MEMORY and state != State.CHASE:
+			elif GameClock.now - last_known_time < MEMORY and state != State.CHASE \
+					and last_known_pos.distance_to(soldier.global_position) < chase_range:
 				state = State.CHASE
-				_go_to(last_known_pos)
+				_start_chase()
 
 
 func _find_visible_enemy() -> Soldier:
@@ -223,9 +271,12 @@ func _do_engage(delta: float) -> void:
 	var side := flat.cross(Vector3.UP) * strafe_dir
 	var wish := side * 0.6
 	var dist := to_target.length()
-	if dist > 22.0:
+	if style == BotProfiles.Style.HOLDER:
+		side *= 0.5              # holders stay near their spot
+		wish = side * 0.4
+	if dist > push_distance:
 		wish += flat * 0.7       # close the distance
-	elif dist < 5.0:
+	elif dist < back_off_distance:
 		wish -= flat * 0.5       # back off a little
 	soldier.wish_dir = wish
 
@@ -272,12 +323,26 @@ func _do_cover(delta: float) -> void:
 	if cover_wait <= 0.0 and not soldier.reloading:
 		# peek back out towards the enemy
 		state = State.CHASE
-		_go_to(last_known_pos)
+		_start_chase()
+
+
+func _start_chase() -> void:
+	flank_point = null
+	if style == BotProfiles.Style.FLANKER:
+		# swing out to the side lane nearest the enemy before closing in
+		var side := 1.0 if last_known_pos.x >= soldier.global_position.x else -1.0
+		var p := Vector3(clampf(last_known_pos.x + side * 8.0, -16.0, 16.0), 0.0, last_known_pos.z)
+		if p.distance_to(soldier.global_position) > 6.0:
+			flank_point = p
+	_go_to(flank_point if flank_point is Vector3 else last_known_pos)
 
 
 func _do_chase(delta: float) -> void:
 	soldier.trigger_held = false
 	soldier.aim_target_override = null
+	if flank_point is Vector3 and agent.is_navigation_finished():
+		flank_point = null
+		_go_to(last_known_pos)
 	if agent.is_navigation_finished() or GameClock.now - last_known_time > MEMORY:
 		state = State.ROAM
 		_pick_roam_target()
@@ -292,7 +357,18 @@ func _do_roam(delta: float) -> void:
 	soldier.trigger_held = false
 	soldier.aim_target_override = null
 	if agent.is_navigation_finished():
-		_pick_roam_target()
+		if hold_left > 0.0:
+			# guarding a spot: stand still and watch the enemy side
+			hold_left -= delta
+			soldier.wish_dir = Vector3.ZERO
+			var enemy_side := 1.0 if soldier.team == 0 else -1.0
+			_turn_towards(Vector3(0, Soldier.EYE_HEIGHT, 10.0 * enemy_side), delta * 0.5)
+			if hold_left <= 0.0:
+				_pick_roam_target()
+			return
+		hold_left = _hold_time()
+		if hold_left <= 0.0:
+			_pick_roam_target()
 	_follow_path(0.85)
 	_face_movement(delta)
 	if soldier.ammo < Soldier.MAG_SIZE and not soldier.reloading:
@@ -305,19 +381,40 @@ func _pick_roam_target() -> void:
 	var points := arena.cover_points
 	if points.is_empty():
 		return
-	# prefer spots towards the middle and the enemy side, so bots go and fight
+	hold_left = 0.0
 	var enemy_side := 1.0 if soldier.team == 0 else -1.0
 	var best := points[randi() % points.size()]
 	var best_score := -INF
-	for i in 6:
+	for i in 8:
 		var p: Vector3 = points[randi() % points.size()]
-		var score := p.z * enemy_side * 0.15 - absf(p.z) * 0.1 + randf() * 4.0
+		var forward := p.z * enemy_side       # positive = towards the enemy spawn
+		var score := randf() * 4.0
+		match style:
+			BotProfiles.Style.RUSHER:
+				score += forward * 0.4            # deep into enemy territory
+			BotProfiles.Style.HOLDER:
+				score -= absf(forward + 3.0) * 0.4  # a spot just on its own side of the middle
+			BotProfiles.Style.FLANKER:
+				score += absf(p.x) * 0.35 + forward * 0.2  # side lanes, moving up
+			_:
+				score += forward * 0.05 - absf(p.z) * 0.1
 		if p.distance_to(soldier.global_position) < 4.0:
 			score -= 5.0
 		if score > best_score:
 			best_score = score
 			best = p
 	_go_to(best)
+
+
+func _hold_time() -> float:
+	match style:
+		BotProfiles.Style.HOLDER:
+			return randf_range(7.0, 14.0)
+		BotProfiles.Style.CAREFUL:
+			return randf_range(2.0, 4.0)
+		BotProfiles.Style.RUSHER:
+			return 0.0
+	return randf_range(0.0, 1.0)
 
 
 func _go_to(pos: Vector3) -> void:

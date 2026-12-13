@@ -73,6 +73,10 @@ func setup(p_team: int, p_name: String) -> void:
 	shape.position.y = HEIGHT / 2
 	add_child(shape)
 	_build_visuals()
+	# not in the match until the first spawn
+	alive = false
+	visible = false
+	collision_layer = 0
 
 
 func _build_visuals() -> void:

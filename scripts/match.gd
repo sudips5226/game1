@@ -18,6 +18,10 @@ var brains := {}                  # Soldier -> BotBrain
 var scores := [0, 0]
 var time_left := 0.0
 var winner := -2                  # -2 = still playing
+var started := false
+var difficulty := 1
+var kills := {}                   # Soldier -> kills this match
+var deaths := {}                  # Soldier -> deaths this match
 var _respawn_queue := {}          # Soldier -> time it comes back
 var _spawn_index := [0, 0]
 
@@ -25,7 +29,10 @@ var _spawn_index := [0, 0]
 func start() -> void:
 	time_left = time_limit
 	GameClock.now = 0.0
+	started = true
 	for s in soldiers:
+		kills[s] = 0
+		deaths[s] = 0
 		s.died.connect(_on_died)
 		s.shot_fired.connect(_on_shot_fired)
 		_spawn(s)
@@ -43,7 +50,7 @@ func respawn_time_left(s: Soldier) -> float:
 
 func _physics_process(delta: float) -> void:
 	GameClock.now += delta
-	if is_over():
+	if not started or is_over():
 		return
 	time_left -= delta
 	if time_left <= 0.0:
@@ -57,7 +64,9 @@ func _physics_process(delta: float) -> void:
 
 
 func _on_died(victim: Soldier, killer: Soldier, headshot: bool) -> void:
+	deaths[victim] = deaths.get(victim, 0) + 1
 	if killer and killer.team != victim.team:
+		kills[killer] = kills.get(killer, 0) + 1
 		scores[killer.team] += 1
 		score_changed.emit(scores)
 	kill_feed.emit(killer, victim, headshot)

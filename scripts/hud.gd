@@ -1,7 +1,9 @@
 class_name Hud
 extends Control
 ## Everything drawn on screen: crosshair, health, ammo, score, kill feed,
-## touch controls and the end-of-match screen. Drawn in code, no image files needed.
+## touch controls, the start menu and the end-of-match screen. Drawn in code, no image files needed.
+
+signal start_requested(difficulty: int)
 
 const WHITE := Color(1, 1, 1, 0.92)
 const SHADOW := Color(0, 0, 0, 0.55)
@@ -19,6 +21,8 @@ var _damage_flash := 0.0
 var _feed: Array = []               # [text, color, time_left]
 var _last_killer_name := ""
 var _ended_at := -1.0
+var _menu_open := false
+var _menu_choice := 1
 
 
 func setup(p_controller: PlayerController, p_match: Match) -> void:
@@ -32,6 +36,54 @@ func setup(p_controller: PlayerController, p_match: Match) -> void:
 	controller.hurt.connect(_on_hurt)
 	match_node.kill_feed.connect(_on_kill)
 	match_node.match_ended.connect(func(_w): _ended_at = GameClock.now)
+
+
+func show_menu(default_difficulty: int) -> void:
+	_menu_open = true
+	_menu_choice = default_difficulty
+
+
+func _menu_rects(vs: Vector2) -> Dictionary:
+	var card := Vector2(minf(260.0, (vs.x - 120.0) / 3.0), 130.0)
+	var gap := 20.0
+	var total := card.x * 3 + gap * 2
+	var cards: Array[Rect2] = []
+	for i in 3:
+		cards.append(Rect2(Vector2(vs.x / 2 - total / 2 + i * (card.x + gap), vs.y * 0.42), card))
+	var play := Rect2(Vector2(vs.x / 2 - 140, vs.y * 0.42 + card.y + 40), Vector2(280, 72))
+	return {"cards": cards, "play": play}
+
+
+func _menu_input(event: InputEvent) -> void:
+	var pos := Vector2.INF
+	if event is InputEventScreenTouch and event.pressed:
+		pos = event.position
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		pos = event.position
+	elif event is InputEventKey and event.pressed and not event.echo:
+		match event.physical_keycode:
+			KEY_1, KEY_2, KEY_3:
+				_menu_choice = event.physical_keycode - KEY_1
+			KEY_LEFT:
+				_menu_choice = maxi(0, _menu_choice - 1)
+			KEY_RIGHT:
+				_menu_choice = mini(2, _menu_choice + 1)
+			KEY_ENTER, KEY_SPACE:
+				_start()
+		return
+	if pos == Vector2.INF:
+		return
+	var r := _menu_rects(get_viewport_rect().size)
+	for i in 3:
+		if r.cards[i].has_point(pos):
+			_menu_choice = i
+	if r.play.has_point(pos):
+		_start()
+
+
+func _start() -> void:
+	_menu_open = false
+	start_requested.emit(_menu_choice)
 
 
 func _on_hit(killed: bool, _headshot: bool) -> void:
@@ -64,6 +116,10 @@ func _process(delta: float) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if _menu_open:
+		_menu_input(event)
+		get_viewport().set_input_as_handled()
+		return
 	if not match_node.is_over() or GameClock.now - _ended_at < 1.5:
 		return
 	var tapped: bool = (event is InputEventScreenTouch and event.pressed) \
@@ -78,6 +134,11 @@ func _input(event: InputEvent) -> void:
 
 func _draw() -> void:
 	var size := get_viewport_rect().size
+	if _menu_open:
+		_draw_menu(size)
+		return
+	if not match_node.started:
+		return
 	if _damage_flash > 0.0:
 		_draw_damage_edges(size, _damage_flash / 0.45)
 	if match_node.is_over():
@@ -211,6 +272,30 @@ func _draw_touch_controls() -> void:
 	_text("AUTO", l.auto + Vector2(0, 6), 15, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 
 
+func _draw_menu(vs: Vector2) -> void:
+	draw_rect(Rect2(Vector2.ZERO, vs), Color(0.05, 0.06, 0.08, 0.6))
+	_text("WAREHOUSE", Vector2(vs.x / 2, vs.y * 0.2), 64, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	_text("4 v 4  ·  First to %d kills  ·  Offline" % match_node.kill_target, Vector2(vs.x / 2, vs.y * 0.2 + 40),
+		20, Color(1, 1, 1, 0.7), HORIZONTAL_ALIGNMENT_CENTER)
+	_text("Bots", Vector2(vs.x / 2, vs.y * 0.42 - 18), 20, Color(1, 1, 1, 0.7), HORIZONTAL_ALIGNMENT_CENTER)
+	var r := _menu_rects(vs)
+	for i in 3:
+		var rect: Rect2 = r.cards[i]
+		var chosen := i == _menu_choice
+		draw_rect(rect, Color(0.95, 0.55, 0.15, 0.85) if chosen else Color(1, 1, 1, 0.1))
+		draw_rect(rect, Color(1, 1, 1, 0.8 if chosen else 0.3), false, 2.0)
+		var c := rect.get_center()
+		_text(BotProfiles.DIFFICULTY_NAMES[i], Vector2(c.x, rect.position.y + 48), 30, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+		_wrapped(BotProfiles.DIFFICULTY_HINTS[i], Rect2(rect.position + Vector2(12, 66), Vector2(rect.size.x - 24, 60)), 15)
+	draw_rect(r.play, Color(0.25, 0.75, 0.4, 0.9))
+	_text("PLAY", r.play.get_center() + Vector2(0, 12), 34, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+func _wrapped(t: String, rect: Rect2, font_size: int) -> void:
+	draw_multiline_string(_font, rect.position + Vector2(0, font_size), t, HORIZONTAL_ALIGNMENT_CENTER,
+		rect.size.x, font_size, 3, Color(1, 1, 1, 0.85))
+
+
 func _draw_end_screen(size: Vector2) -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.6))
 	var c := size / 2
@@ -222,8 +307,32 @@ func _draw_end_screen(size: Vector2) -> void:
 	elif match_node.winner >= 0:
 		title = "DEFEAT"
 		col = RED
-	_text(title, c + Vector2(0, -40), 64, col, HORIZONTAL_ALIGNMENT_CENTER)
+	_text(title, Vector2(c.x, size.y * 0.16), 56, col, HORIZONTAL_ALIGNMENT_CENTER)
 	_text("%s %d  -  %d %s" % [Match.TEAM_NAMES[0], match_node.scores[0], match_node.scores[1], Match.TEAM_NAMES[1]],
-		c + Vector2(0, 20), 28, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+		Vector2(c.x, size.y * 0.16 + 40), 26, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	_draw_player_table(size)
 	if GameClock.now - _ended_at >= 1.5:
-		_text("Tap to play again", c + Vector2(0, 80), 22, Color(1, 1, 1, 0.8), HORIZONTAL_ALIGNMENT_CENTER)
+		_text("Tap to play again", Vector2(c.x, size.y - 30), 22, Color(1, 1, 1, 0.8), HORIZONTAL_ALIGNMENT_CENTER)
+
+
+## Who played how: each bot's skill and style, with kills and deaths.
+func _draw_player_table(size: Vector2) -> void:
+	var col_w := minf(420.0, size.x / 2 - 40)
+	for team in 2:
+		var x := size.x / 2 - col_w - 20 if team == 0 else size.x / 2 + 20
+		var y := size.y * 0.16 + 90
+		var rows: Array = match_node.soldiers.filter(func(s): return s.team == team)
+		rows.sort_custom(func(a, b): return match_node.kills.get(a, 0) > match_node.kills.get(b, 0))
+		draw_rect(Rect2(Vector2(x, y - 22), Vector2(col_w, 4)), Soldier.TEAM_COLORS[team])
+		for s in rows:
+			var who: String = s.display_name
+			var info := "You"
+			if match_node.brains.has(s):
+				var b: BotBrain = match_node.brains[s]
+				info = "%s · %s" % [BotProfiles.skill_label(b.skill), BotProfiles.STYLE_NAMES[b.style]]
+			var line_col := Color(1.0, 0.9, 0.5) if s == player else WHITE
+			_text(who, Vector2(x, y + 8), 20, line_col)
+			_text(info, Vector2(x + 110, y + 8), 15, Color(1, 1, 1, 0.65))
+			_text("%d / %d" % [match_node.kills.get(s, 0), match_node.deaths.get(s, 0)], Vector2(x + col_w, y + 8), 20,
+				line_col, HORIZONTAL_ALIGNMENT_RIGHT)
+			y += 34
