@@ -21,6 +21,7 @@ var _damage_flash := 0.0
 var _feed: Array = []               # [text, color, time_left]
 var _last_killer_name := ""
 var _ended_at := -1.0
+var _sound_marks: Array = []        # [world position, kind ("shot"/"step"), time left]
 var _menu_open := false
 var _menu_choice := 1
 var _settings_open := false
@@ -39,6 +40,10 @@ func setup(p_controller: PlayerController, p_match: Match) -> void:
 	controller.hit_confirmed.connect(_on_hit)
 	controller.hurt.connect(_on_hurt)
 	match_node.kill_feed.connect(_on_kill)
+	for s in match_node.soldiers:
+		if s.team != player.team:
+			s.shot_fired.connect(func(src): _on_enemy_noise(src, "shot", Sfx.GUN_RANGE))
+			s.noise_made.connect(func(src, hear): _on_enemy_noise(src, "step", hear))
 	match_node.match_ended.connect(func(_w): _ended_at = GameClock.now)
 
 
@@ -224,6 +229,45 @@ func _start() -> void:
 	start_requested.emit(_menu_choice)
 
 
+## Like PUBG Mobile's sound visuals: enemy gunshots and footsteps you could hear show up
+## as markers around the crosshair, pointing the way the sound came from.
+func _on_enemy_noise(src: Soldier, kind: String, hear_range: float) -> void:
+	if not player.alive or src.global_position.distance_to(player.global_position) > hear_range:
+		return
+	# one marker per source: refresh it instead of stacking
+	for m in _sound_marks:
+		if m[3] == src and m[1] == kind:
+			m[0] = src.global_position
+			m[2] = 1.2
+			return
+	_sound_marks.append([src.global_position, kind, 1.2, src])
+
+
+func _draw_sound_marks(c: Vector2) -> void:
+	var cam := controller.camera
+	var forward := -cam.global_basis.z
+	var cam_yaw := atan2(-forward.x, -forward.z)
+	for m in _sound_marks:
+		var to: Vector3 = m[0] - player.global_position
+		var dist := to.length()
+		var angle := wrapf(atan2(-to.x, -to.z) - cam_yaw, -PI, PI)  # 0 = straight ahead, + = to the left
+		var screen_dir := Vector2(-sin(angle), -cos(angle))
+		var alpha := clampf(m[2], 0.0, 1.0)
+		var shot: bool = m[1] == "shot"
+		var radius := 150.0 if shot else 118.0
+		var col := Color(1.0, 0.45, 0.3, 0.85 * alpha) if shot else Color(1, 1, 1, 0.8 * alpha)
+		var span := 0.32 if shot else 0.24
+		var mid := atan2(screen_dir.y, screen_dir.x)
+		# closer sounds draw thicker
+		var width := lerpf(7.0, 3.0, clampf(dist / (40.0 if shot else 16.0), 0.0, 1.0))
+		draw_arc(c, radius, mid - span / 2, mid + span / 2, 16, col, width)
+		if shot:
+			draw_circle(c + screen_dir * (radius + 12), 4.0, col)
+		else:
+			for k in [-1.0, 1.0]:
+				draw_circle(c + screen_dir.rotated(k * 0.06) * (radius - 14), 3.0, col)
+
+
 func _on_hit(killed: bool, _headshot: bool) -> void:
 	_hitmarker = 0.18 if killed else 0.12
 	_hitmarker_kill = killed
@@ -250,6 +294,9 @@ func _process(delta: float) -> void:
 	for e in _feed:
 		e[2] -= delta
 	_feed = _feed.filter(func(e): return e[2] > 0.0)
+	for m in _sound_marks:
+		m[2] -= delta
+	_sound_marks = _sound_marks.filter(func(m): return m[2] > 0.0)
 	queue_redraw()
 
 
@@ -302,6 +349,7 @@ func _draw() -> void:
 	_draw_score(size)
 	_draw_feed(size)
 	if player.alive:
+		_draw_sound_marks(size / 2)
 		_draw_crosshair(size / 2)
 		_draw_health(size)
 		_draw_ammo(size)

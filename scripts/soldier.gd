@@ -9,6 +9,8 @@ signal damaged(amount: float, attacker: Soldier)
 signal hit_landed(victim: Soldier, killed: bool, headshot: bool)
 signal shot_fired(soldier: Soldier)
 signal weapon_switched(soldier: Soldier)
+## A footstep or landing others could hear; hear_range in metres (for on-screen sound markers).
+signal noise_made(soldier: Soldier, hear_range: float)
 
 const TEAM_COLORS := [Color(0.20, 0.50, 0.95), Color(0.95, 0.50, 0.15)]
 const MAX_HEALTH := 100.0
@@ -79,6 +81,13 @@ var _capsule: CapsuleShape3D
 var _tracer: MeshInstance3D
 var _tracer_left := 0.0
 var _flash: MeshInstance3D
+var _gun_audio: AudioStreamPlayer3D
+var _body_audio: AudioStreamPlayer3D
+var _step_dist := 0.0
+var _step_index := 0
+var _air_time := 0.0
+var _reload_sounds := 0            # which reload sounds have played (0..3)
+var _pump_at := -1.0
 
 
 func setup(p_team: int, p_name: String) -> void:
@@ -98,6 +107,9 @@ func setup(p_team: int, p_name: String) -> void:
 	_model = SoldierModel.new()
 	_visual.add_child(_model)
 	_build_visuals()
+	_gun_audio = Sfx.make_emitter(self, Sfx.GUN_RANGE, 9.0, 6)
+	_gun_audio.position.y = 1.3
+	_body_audio = Sfx.make_emitter(self, Sfx.STEP_RANGE_SPRINT, 2.5, 3)
 	# not in the match until the first spawn
 	alive = false
 	visible = false
@@ -183,6 +195,7 @@ func switch_weapon(to_slot := -1) -> void:
 	reloading = false
 	switching_left = Weapons.SWITCH_TIME
 	_burst = 0
+	Sfx.play(_body_audio, Sfx.SWITCH, -6.0)
 	weapon_switched.emit(self)
 
 
@@ -241,8 +254,44 @@ func _physics_process(delta: float) -> void:
 		velocity.y -= GRAVITY * delta
 	_jump_requested = false
 	move_and_slide()
+	_footsteps(delta)
 
 	_update_weapon(delta)
+
+
+## Footstep sounds that match the pace; sprinting is loud, crouch-walking nearly silent (like PUBG).
+func _footsteps(delta: float) -> void:
+	if not is_on_floor():
+		_air_time += delta
+		return
+	if _air_time > 0.35:
+		Sfx.play(_body_audio, Sfx.LAND, 0.0 if not is_player else -6.0)
+		noise_made.emit(self, Sfx.STEP_RANGE_RUN)
+	_air_time = 0.0
+	var speed := Vector2(velocity.x, velocity.z).length()
+	if speed < 0.8:
+		_step_dist = 0.0
+		return
+	_step_dist += speed * delta
+	var stride := 1.9 if sprinting else (1.5 if speed > 3.0 else 1.1)
+	if _step_dist < stride:
+		return
+	_step_dist = 0.0
+	_step_index = (_step_index + 1) % Sfx.STEPS.size()
+	var hear := Sfx.STEP_RANGE_RUN
+	var vol := -3.0
+	if sprinting:
+		hear = Sfx.STEP_RANGE_SPRINT
+		vol = 1.0
+	elif crouching:
+		hear = Sfx.STEP_RANGE_CROUCH
+		vol = -16.0
+	elif speed < 3.0:
+		hear = Sfx.STEP_RANGE_WALK
+		vol = -12.0
+	_body_audio.max_distance = hear * 1.3
+	Sfx.play(_body_audio, Sfx.STEPS[_step_index], vol - (5.0 if is_player else 0.0), 0.1)
+	noise_made.emit(self, hear)
 
 
 ## 1.0 forwards, less sideways, least backwards (relative to where the soldier faces).
@@ -285,10 +334,14 @@ func _process(delta: float) -> void:
 func _update_weapon(delta: float) -> void:
 	cooldown = maxf(0.0, cooldown - delta)
 	_settle_recoil(delta)
+	if _pump_at > 0.0 and GameClock.now >= _pump_at:
+		_pump_at = -1.0
+		Sfx.play(_gun_audio, Sfx.PUMP, -4.0)
 	if switching_left > 0.0:
 		switching_left -= delta
 		return
 	if reloading:
+		_reload_audio()
 		reload_left -= delta
 		if reload_left <= 0.0:
 			reloading = false
@@ -301,6 +354,8 @@ func _update_weapon(delta: float) -> void:
 		if ammo > 0:
 			_fire()
 		else:
+			Sfx.play(_gun_audio, Sfx.EMPTY, -6.0)
+			cooldown = 0.3
 			start_reload()
 
 
@@ -309,6 +364,19 @@ func start_reload() -> void:
 		return
 	reloading = true
 	reload_left = weapon("reload")
+	_reload_sounds = 0
+
+
+## Magazine out, magazine in, bolt: timed across the reload.
+func _reload_audio() -> void:
+	var progress := 1.0 - reload_left / float(weapon("reload"))
+	var marks := [0.12, 0.55, 0.85]
+	if _reload_sounds < 3 and progress >= marks[_reload_sounds]:
+		var s: AudioStream = [Sfx.MAG_OUT, Sfx.MAG_IN, Sfx.BOLT][_reload_sounds]
+		if weapon_id() == "shotgun":
+			s = [Sfx.MAG_IN, Sfx.MAG_IN, Sfx.PUMP][_reload_sounds]
+		Sfx.play(_body_audio, s, -8.0 if not is_player else -4.0)
+		_reload_sounds += 1
 
 
 ## After a spray, part of the recoil kick settles back down on its own (like PUBG).
@@ -373,6 +441,11 @@ func _fire() -> void:
 		var killed: bool = victim.take_damage(hits[victim][0], self, hits[victim][1])
 		hit_landed.emit(victim, killed, hits[victim][1])
 	_kick_recoil()
+	if weapon_id() == "shotgun":
+		Sfx.play(_gun_audio, Sfx.SHOTGUN, 2.0, 0.04)
+		_pump_at = GameClock.now + 0.35
+	else:
+		Sfx.play(_gun_audio, Sfx.RIFLE[randi() % Sfx.RIFLE.size()], 0.0, 0.05)
 	_show_tracer(muzzle_position(), end)
 	shot_fired.emit(self)
 

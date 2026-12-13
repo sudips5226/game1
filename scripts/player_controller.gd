@@ -417,6 +417,12 @@ func _aim_assist(delta: float) -> void:
 func _on_hit_landed(_victim: Soldier, killed: bool, headshot: bool) -> void:
 	hit_confirmed.emit(killed, headshot)
 	Input.vibrate_handheld(70 if killed else 15)
+	if killed:
+		Sfx.play_ui(self, Sfx.KILL, -4.0)
+	elif headshot:
+		Sfx.play_ui(self, Sfx.HEADSHOT, -8.0)
+	else:
+		Sfx.play_ui(self, Sfx.HIT, -8.0)
 
 
 func _on_damaged(amount: float, attacker: Soldier) -> void:
@@ -425,3 +431,4 @@ func _on_damaged(amount: float, attacker: Soldier) -> void:
 		from_dir = (attacker.global_position - soldier.global_position).normalized()
 	hurt.emit(amount, from_dir)
 	Input.vibrate_handheld(35)
+	Sfx.play_ui(self, Sfx.HURT, -4.0)
