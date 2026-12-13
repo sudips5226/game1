@@ -14,6 +14,7 @@ var start_pos := Vector3.ZERO
 var start_ammo := 0
 var yaw_before_move := 0.0
 var start_pitch := 0.0
+var run_before := 0.0
 
 
 func _initialize() -> void:
@@ -186,6 +187,58 @@ func _physics_process(_delta: float) -> bool:
 	if frame == 650:
 		check(absf(ctrl.free_look.x) < 0.05, "letting go of EYE swings the camera back")
 	if frame == 660:
+		# an enemy sprints nearby: a footstep marker should show up around the crosshair
+		var enemy: Soldier = null
+		for s2 in main.match_node.soldiers:
+			if s2.team != player.team:
+				enemy = s2
+				break
+		enemy.respawn(player.global_position + Vector3(6, 0, 0), 0.0)
+		enemy.protected_until = 1e9
+		enemy.set_physics_process(true)
+		enemy.sprinting = true
+		enemy.wish_dir = Vector3(0, 0, -1)
+	if frame == 720:
+		var marks: Array = main.hud._sound_marks
+		check(marks.size() > 0 and marks[0][1] == "step", "nearby enemy footsteps show a sound marker (%d)" % marks.size())
+		for s2 in main.match_node.soldiers:
+			if s2 != player:
+				s2.set_physics_process(false)
+				s2.alive = false
+		# tuning page: gear > Tune > + on run speed
+		var gear: Vector2 = Hud.GEAR_POS
+		touch(7, gear, true)
+		touch(7, gear, false)
+	if frame == 722:
+		var vs: Vector2 = ctrl.layout().size
+		var l: Dictionary = main.hud._settings_layout(vs)
+		var tune_row: Dictionary = l.rows[5]
+		touch(7, tune_row.value.get_center(), true)
+		touch(7, tune_row.value.get_center(), false)
+	if frame == 724:
+		check(main.hud._settings_page == "tuning", "Settings > Tune opens the movement & camera page")
+		var l: Dictionary = main.hud._settings_layout(ctrl.layout().size)
+		run_before = GameSettings.tune("run_speed")
+		touch(7, l.rows[0].plus.get_center(), true)
+		touch(7, l.rows[0].plus.get_center(), false)
+	if frame == 726:
+		check(GameSettings.tune("run_speed") > run_before, "+ raises run speed (%.2f)" % GameSettings.tune("run_speed"))
+		var l: Dictionary = main.hud._settings_layout(ctrl.layout().size)
+		touch(7, l.quit.get_center(), true)      # RESET
+		touch(7, l.quit.get_center(), false)
+	if frame == 728:
+		check(absf(GameSettings.tune("run_speed") - 5.0) < 0.01, "RESET puts the defaults back")
+		var l: Dictionary = main.hud._settings_layout(ctrl.layout().size)
+		touch(7, l.resume.get_center(), true)    # BACK
+		touch(7, l.resume.get_center(), false)
+	if frame == 730:
+		var l: Dictionary = main.hud._settings_layout(ctrl.layout().size)
+		touch(7, l.resume.get_center(), true)    # RESUME
+		touch(7, l.resume.get_center(), false)
+	if frame == 734:
+		check(not get_root().get_tree().paused, "RESUME closes settings and unpauses")
+	if frame == 740:
+		GameSettings.tuning.clear()
 		GameSettings.layout.clear()
 		if failures.is_empty():
 			print("PASS")

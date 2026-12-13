@@ -26,26 +26,36 @@ dying, with a moment of spawn protection.
 
 | Touch (iPhone) | Keyboard and mouse (computer) |
 |---|---|
-| Left side: put your thumb down anywhere and drag to move | WASD |
+| Left side: put your thumb down anywhere and drag to move. A light push walks, a full push runs | WASD |
+| Push the stick up past its ring to sprint; let go while it's up there to **lock sprint** on, touch the stick to stop | Shift |
 | Right side: drag to look around | Mouse (click to grab it, Esc to let go) |
-| **FIRE**: hold to shoot, drag on it to aim at the same time | Left click |
-| Push the move stick up past its ring: sprint (shooting stops it) | Shift |
-| **JUMP** (jumping while crouched stands you up) | Space |
-| **CROUCH**: tap to crouch, tap again to stand. Smaller target, steadier aim, slower | C |
-| **PEEK L / PEEK R**: lean out around cover; tap again to stand straight | Q / E |
-| Left **FIRE** button: shoot with your left thumb while the right one aims | |
+| **FIRE** (top left by default): hold to shoot | Left click |
+| **SCOPE**: aim down sights in first person: zoom, tighter shots, slower moving | Right click (hold) |
+| **SWAP**: switch between the M4 rifle and the pump shotgun | X, or 1 / 2 |
 | **R**: reload | R |
+| **JUMP**: in front of waist-high cover you **vault** over it | Space |
+| **CROUCH**: smaller target, steadier aim, slower, quieter | C |
+| **PRONE**: lie down: steadiest aim, very slow, hard to hit | Z |
+| **PEEK L / PEEK R**: lean out around cover; tap again to stand straight | Q / E |
+| **EYE**: hold and drag to look around without turning your soldier (free look) | |
 
-Like PUBG, your soldier always faces where the camera points: the move stick only moves you (forwards,
-sideways, backwards, diagonally) and only your right thumb or the gyro turns you. Every button can be moved and resized in Settings > Button layout.
+Like PUBG, your soldier always faces where the camera points: the move stick only moves you, and moving
+sideways or backwards is slower than forwards. Speed builds up and slows down over a moment.
 
-**Gyro aiming** is on by default: turn or tilt the phone to aim, and use your thumb for big turns.
-The gear button (top left, or P on a keyboard) pauses the match and opens settings: gyro on/off, gyro speed,
-gyro direction (flip it if turning the phone moves the view the wrong way) and touch look speed.
-Settings are saved on the phone.
+**Guns:** the M4 rifle (30 rounds) is accurate when scoped, but kicks upwards as you spray, so pull down to
+stay on target; part of the kick settles back when you stop. The pump shotgun (5 shells) fires 9 pellets and
+is deadly up close but weak at range. Headshots do extra damage.
 
-Aim assist gently pulls your aim towards an enemy near the crosshair while you're moving, looking or shooting.
-Headshots do double damage. Crates 1.2 m tall can be shot over; racks, containers and tall crates block bullets.
+**Sound matters:** footsteps get louder the faster you move (sprinting is loud, crouch-walking and prone are
+nearly silent), and enemy footsteps and gunshots you can hear show up as markers around your crosshair
+pointing the way they came from, like PUBG Mobile's sound visuals.
+
+**Settings** (gear button top left, or P): gyro aiming on/off, speed and direction, touch look speed,
+button layout editor, and **Movement & camera** sliders (run speed, speed-up and slow-down time, camera
+distance, height, side offset and field of view) with a Reset button. Settings are saved on the phone.
+
+Aim assist gently pulls your aim towards an enemy near the crosshair while you're aiming or shooting.
+Crates 1.2 m tall can be shot over and vaulted; racks, containers and tall crates block bullets.
 
 ## Install on your iPhone (no Mac needed)
 
@@ -78,7 +88,9 @@ scripts/
   soldier.gd               one soldier: movement, health, rifle
   soldier_model.gd         low-poly soldier built from boxes, animated in code (walk, run, crouch, jump, reload, fall)
   controls_layout.gd       default touch button positions (PUBG-style) and custom layouts
-  game_settings.gd         saved settings
+  game_settings.gd         saved settings and the movement & camera tuning values
+  weapons.gd               rifle and shotgun stats: damage, spread, recoil, reload, zoom
+  sfx.gd                   sound effects and 3D sound helpers
   player_controller.gd     touch and keyboard controls, camera, gyro, aim assist
   bot_brain.gd             bot AI: roam, fight, take cover when hurt, chase, per-style behaviour
   bot_profiles.gd          skill ladders per difficulty and the four play styles
@@ -87,6 +99,7 @@ scripts/
   los.gd, game_clock.gd    small helpers
 tests/sim_test.gd          automated bot-only match
 tools/screenshot.gd        saves screenshots of a bot match (needs a display)
+tools/make_sounds.py       generates the sound effects in assets/sounds (python3 + numpy + scipy)
 ```
 
 ## What's next

@@ -25,6 +25,7 @@ var _sound_marks: Array = []        # [world position, kind ("shot"/"step"), tim
 var _menu_open := false
 var _menu_choice := 1
 var _settings_open := false
+var _settings_page := "main"        # "main" or "tuning"
 
 const GEAR_POS := Vector2(56, 56)
 const GEAR_R := 30.0
@@ -105,6 +106,7 @@ func _is_gear_tap(event: InputEvent) -> bool:
 
 func _open_settings() -> void:
 	_settings_open = true
+	_settings_page = "main"
 	controller.touches.clear()
 	controller._refresh_touch_state()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -117,14 +119,22 @@ func _close_settings() -> void:
 	get_tree().paused = false
 
 
-## Rows: [label, value text, kind]. kind "toggle" = tap the value, "number" = - / + buttons.
+## Rows: [label, value text, kind, id]. kind "toggle" = tap the value, "number" / "tune" = - / + buttons,
+## "action" = a button that opens something.
 func _settings_rows() -> Array:
+	if _settings_page == "tuning":
+		var rows := []
+		for id in GameSettings.TUNING:
+			var spec: Dictionary = GameSettings.TUNING[id]
+			rows.append([spec.label, spec.fmt % GameSettings.tune(id), "tune", id])
+		return rows
 	return [
 		["Gyro aiming", "On" if GameSettings.gyro_enabled else "Off", "toggle", "gyro"],
 		["Gyro speed", "%.1f" % GameSettings.gyro_speed, "number", "gyro_speed"],
 		["Gyro direction", "Inverted" if GameSettings.gyro_inverted else "Normal", "toggle", "gyro_inv"],
 		["Touch look speed", "%.1f" % GameSettings.look_speed, "number", "look_speed"],
 		["Button layout", "Edit", "action", "edit_layout"],
+		["Movement & camera", "Tune", "action", "tuning"],
 	]
 
 
@@ -169,12 +179,21 @@ func _settings_input(event: InputEvent) -> void:
 		if defs[i][2] == "action" and r.value.has_point(pos):
 			if id == "edit_layout":
 				_open_editor()
+			elif id == "tuning":
+				_settings_page = "tuning"
+				return
 		elif defs[i][2] == "toggle" and r.value.has_point(pos):
 			match id:
 				"gyro":
 					GameSettings.gyro_enabled = not GameSettings.gyro_enabled
 				"gyro_inv":
 					GameSettings.gyro_inverted = not GameSettings.gyro_inverted
+		elif defs[i][2] == "tune":
+			var spec: Dictionary = GameSettings.TUNING[id]
+			if r.minus.has_point(pos):
+				GameSettings.set_tune(id, GameSettings.tune(id) - spec.step)
+			elif r.plus.has_point(pos):
+				GameSettings.set_tune(id, GameSettings.tune(id) + spec.step)
 		elif defs[i][2] == "number":
 			var step := 0.0
 			if r.minus.has_point(pos):
@@ -187,6 +206,12 @@ func _settings_input(event: InputEvent) -> void:
 						GameSettings.gyro_speed = clampf(snappedf(GameSettings.gyro_speed + step, 0.1), 0.4, 4.0)
 					"look_speed":
 						GameSettings.look_speed = clampf(snappedf(GameSettings.look_speed + step, 0.1), 0.4, 3.0)
+	if _settings_page == "tuning":
+		if l.resume.has_point(pos):
+			_settings_page = "main"      # BACK
+		elif l.quit.has_point(pos):
+			GameSettings.tuning.clear()  # RESET to defaults
+		return
 	if l.resume.has_point(pos):
 		_close_settings()
 	elif l.quit.has_point(pos):
@@ -196,7 +221,8 @@ func _settings_input(event: InputEvent) -> void:
 
 func _draw_settings(vs: Vector2) -> void:
 	draw_rect(Rect2(Vector2.ZERO, vs), Color(0.05, 0.06, 0.08, 0.82))
-	_text("SETTINGS", Vector2(vs.x / 2, vs.y * 0.14), 36, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	var title := "MOVEMENT & CAMERA" if _settings_page == "tuning" else "SETTINGS"
+	_text(title, Vector2(vs.x / 2, vs.y * 0.14), 36, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 	var l := _settings_layout(vs)
 	var defs := _settings_rows()
 	for i in defs.size():
@@ -218,10 +244,11 @@ func _draw_settings(vs: Vector2) -> void:
 			_text("-", r.minus.get_center() + Vector2(0, 11), 32, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 			_text("+", r.plus.get_center() + Vector2(0, 11), 32, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 			_text(defs[i][1], r.value.get_center() + Vector2(0, 9), 24, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	var tuning := _settings_page == "tuning"
 	draw_rect(l.resume, Color(0.25, 0.75, 0.4, 0.9))
-	_text("RESUME", l.resume.get_center() + Vector2(0, 10), 26, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	_text("BACK" if tuning else "RESUME", l.resume.get_center() + Vector2(0, 10), 26, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 	draw_rect(l.quit, Color(0.8, 0.25, 0.2, 0.8))
-	_text("QUIT MATCH", l.quit.get_center() + Vector2(0, 10), 22, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	_text("RESET" if tuning else "QUIT MATCH", l.quit.get_center() + Vector2(0, 10), 22, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 func _start() -> void:

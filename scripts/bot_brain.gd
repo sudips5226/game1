@@ -46,6 +46,7 @@ var pause_left := 0.0
 var hold_left := 0.0
 var crouch_in_fight := false      # some bots crouch while shooting, like real players
 var preferred_slot := 0           # 0 rifle, 1 shotgun
+var prone_in_fight := false       # holders sometimes drop prone for long-range fights
 var flank_point = null           # side point a flanker visits before the real target
 
 # Set by the play style
@@ -128,6 +129,7 @@ func _apply_weapon_ranges() -> void:
 func on_respawn() -> void:
 	state = State.ROAM
 	crouch_in_fight = false
+	prone_in_fight = false
 	soldier.set_slot_instant(preferred_slot)
 	_apply_weapon_ranges()
 	target = null
@@ -173,8 +175,10 @@ func _physics_process(delta: float) -> void:
 	soldier.aiming = state == State.ENGAGE and target != null and soldier.weapon_id() == "rifle" \
 		and target.global_position.distance_to(soldier.global_position) > 12.0
 	# stance: crouch only while fighting at range, sprint only when moving between spots
-	soldier.crouching = state == State.ENGAGE and crouch_in_fight and target != null \
-		and target.global_position.distance_to(soldier.global_position) > 7.0
+	var fight_dist := target.global_position.distance_to(soldier.global_position) if target != null else 0.0
+	soldier.prone = state == State.ENGAGE and prone_in_fight and target != null and fight_dist > 14.0
+	soldier.crouching = not soldier.prone and state == State.ENGAGE and crouch_in_fight and target != null \
+		and fight_dist > 7.0
 	soldier.sprinting = state in [State.ROAM, State.CHASE] and style in [BotProfiles.Style.RUSHER, BotProfiles.Style.FLANKER] \
 		and not agent.is_navigation_finished() and agent.distance_to_target() > 6.0
 
@@ -205,6 +209,7 @@ func _think() -> void:
 			reaction_left = randf_range(0.35, 0.65) / skill
 			var crouch_chance := 0.55 if style in [BotProfiles.Style.HOLDER, BotProfiles.Style.CAREFUL] else 0.15
 			crouch_in_fight = randf() < crouch_chance
+			prone_in_fight = style == BotProfiles.Style.HOLDER and randf() < 0.35
 			tracking_time = 0.0
 			aim_error = _random_error(0.9)
 		target = seen
