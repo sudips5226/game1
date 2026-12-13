@@ -134,8 +134,8 @@ func _physics_process(_delta: float) -> bool:
 		var ang := rad_to_deg(atan2(local_vel.x, -local_vel.z))
 		check(absf(ang - 45.0) < 8.0 and Vector2(local_vel.x, local_vel.z).length() > 3.0,
 			"diagonal stick moves diagonally (%.0f degrees, %.1f m/s)" % [ang, Vector2(local_vel.x, local_vel.z).length()])
-		var turn := rad_to_deg(player._body_turn)
-		check(absf(turn) < 1.0, "PUBG style: body keeps facing the camera while moving diagonally (%.0f degrees)" % turn)
+		var turn := rad_to_deg(player._visual.rotation.y)
+		check(absf(turn) < 1.0, "body keeps facing the camera while moving diagonally (%.0f degrees)" % turn)
 		check(absf(player.aim_yaw - yaw_before_move) < 0.001, "moving alone doesn't turn the view")
 		touch(4, Vector2(255, 445), false)
 	if frame == 380:

@@ -35,15 +35,13 @@ dying, with a moment of spawn protection.
 | **PEEK L / PEEK R**: lean out around cover; tap again to stand straight | Q / E |
 | Left **FIRE** button: shoot with your left thumb while the right one aims | |
 | **R**: reload | R |
-| **AUTO**: auto-fire on/off (shoots by itself when the crosshair is on an enemy) | T |
 
 Like PUBG, your soldier always faces where the camera points: the move stick only moves you (forwards,
-sideways, backwards, diagonally) and only your right thumb or the gyro turns you. If you prefer Free Fire's style,
-where the soldier turns to face the way they run, set Settings > Character faces to Movement. Every button can be moved and resized in Settings > Button layout.
+sideways, backwards, diagonally) and only your right thumb or the gyro turns you. Every button can be moved and resized in Settings > Button layout.
 
 **Gyro aiming** is on by default: turn or tilt the phone to aim, and use your thumb for big turns.
 The gear button (top left, or P on a keyboard) pauses the match and opens settings: gyro on/off, gyro speed,
-gyro direction (flip it if turning the phone moves the view the wrong way), touch look speed and auto-fire.
+gyro direction (flip it if turning the phone moves the view the wrong way) and touch look speed.
 Settings are saved on the phone.
 
 Aim assist gently pulls your aim towards an enemy near the crosshair while you're moving, looking or shooting.
@@ -81,7 +79,7 @@ scripts/
   soldier_model.gd         low-poly soldier built from boxes, animated in code (walk, run, crouch, jump, reload, fall)
   controls_layout.gd       default touch button positions (PUBG-style) and custom layouts
   game_settings.gd         saved settings
-  player_controller.gd     touch and keyboard controls, camera, aim assist, auto-fire
+  player_controller.gd     touch and keyboard controls, camera, gyro, aim assist
   bot_brain.gd             bot AI: roam, fight, take cover when hurt, chase, per-style behaviour
   bot_profiles.gd          skill ladders per difficulty and the four play styles
   match.gd                 scores, respawns, clock, end of match

@@ -10,11 +10,10 @@ extends Node
 ##   push the move stick up past its ring - sprint (shooting stops it)
 ##   JUMP / CROUCH, PEEK L / PEEK R (tap to lean out around cover, tap again to stand straight)
 ##   R button    - reload
-##   AUTO button - auto-fire on/off: shoots by itself when the crosshair is on an enemy
 ##   gyro        - tilt / turn the phone to aim (on by default, adjustable in settings)
 ##
 ## Keyboard: WASD to move, mouse to look (click to grab the mouse, Esc to release),
-## left click to shoot, R to reload, T to toggle auto-fire, Space jump, C crouch,
+## left click to shoot, R to reload, Space jump, C crouch,
 ## Q / E peek left / right, Shift sprint.
 
 signal hit_confirmed(killed: bool, headshot: bool)
@@ -26,7 +25,7 @@ const PITCH_LIMIT := deg_to_rad(65.0)
 const STICK_RADIUS := 80.0
 const ASSIST_ANGLE := deg_to_rad(7.0)
 const ASSIST_SPEED := deg_to_rad(22.0)   # how fast aim assist pulls, per second
-const AUTO_FIRE_ANGLE := deg_to_rad(1.6)
+const ON_TARGET_ANGLE := deg_to_rad(1.6)     # crosshair turns red this close to an enemy
 const GYRO_DEADZONE := 0.015             # rad/s, ignores sensor drift when the phone is still
 const SPRINT_PUSH := 1.25                # push the stick this far up (x its radius) to sprint
 
@@ -36,7 +35,6 @@ var camera: Camera3D
 var pivot: Node3D
 var spring: SpringArm3D
 
-var auto_fire := true
 var touch_mode := true
 var touches := {}                 # index -> {role, origin, pos}
 var _move_vec := Vector2.ZERO
@@ -55,7 +53,6 @@ func setup(p_soldier: Soldier, p_match: Match) -> void:
 	soldier.move_speed = 5.2
 	touch_mode = DisplayServer.is_touchscreen_available()
 	GameSettings.load_settings()
-	auto_fire = GameSettings.auto_fire and touch_mode
 
 	pivot = Node3D.new()
 	pivot.position = Vector3(0, Soldier.EYE_HEIGHT, 0)
@@ -107,8 +104,6 @@ func _input(event: InputEvent) -> void:
 		match event.physical_keycode:
 			KEY_R:
 				soldier.start_reload()
-			KEY_T:
-				auto_fire = not auto_fire
 			KEY_SPACE:
 				_press_button("jump")
 			KEY_C, KEY_CTRL:
@@ -139,10 +134,6 @@ func _press_button(id: String) -> void:
 	match id:
 		"reload":
 			soldier.start_reload()
-		"auto":
-			auto_fire = not auto_fire
-			GameSettings.auto_fire = auto_fire
-			GameSettings.save_settings()
 		"jump":
 			soldier.jump()
 		"crouch":
@@ -252,13 +243,12 @@ func _physics_process(delta: float) -> void:
 	# aim assist only helps while you're aiming or shooting, never just because you're walking
 	if touch_mode and (firing_input or _input_active_time > 0.0):
 		_aim_assist(delta)
-	soldier.turn_body_to_movement = GameSettings.face_movement
 
 	_update_aim_point()
 	pivot.rotation.x = soldier.aim_pitch
 	_update_camera_offset()
 	soldier.aim_target_override = aim_point
-	soldier.trigger_held = firing_input or (auto_fire and crosshair_on_enemy)
+	soldier.trigger_held = firing_input
 	if soldier.ammo == 0 and not soldier.reloading:
 		soldier.start_reload()
 
@@ -321,7 +311,7 @@ func _update_aim_point() -> void:
 	var c = hit.collider
 	if c is Soldier and c.alive and c.team != soldier.team and not c.is_protected():
 		crosshair_on_enemy = true
-	elif _best_assist_target(AUTO_FIRE_ANGLE) != null:
+	elif _best_assist_target(ON_TARGET_ANGLE) != null:
 		crosshair_on_enemy = true
 
 

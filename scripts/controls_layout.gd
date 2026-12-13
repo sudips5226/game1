@@ -16,7 +16,6 @@ const DEFAULTS := {
 	"fire_left": {"pos": Vector2(342, 143), "r": 74.0, "label": "FIRE"},
 	"fire": {"pos": Vector2(342, 143), "r": 74.0, "label": "FIRE"},
 	"reload": {"pos": Vector2(815, 658), "r": 46.0, "label": "R"},
-	"auto": {"pos": Vector2(1209, 64), "r": 40.0, "label": "AUTO"},
 	"jump": {"pos": Vector2(855, 444), "r": 40.0, "label": "JUMP"},
 	"crouch": {"pos": Vector2(936, 170), "r": 40.0, "label": "CROUCH"},
 	"lean_left": {"pos": Vector2(991, 349), "r": 36.0, "label": "PEEK L"},

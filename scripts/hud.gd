@@ -119,8 +119,6 @@ func _settings_rows() -> Array:
 		["Gyro speed", "%.1f" % GameSettings.gyro_speed, "number", "gyro_speed"],
 		["Gyro direction", "Inverted" if GameSettings.gyro_inverted else "Normal", "toggle", "gyro_inv"],
 		["Touch look speed", "%.1f" % GameSettings.look_speed, "number", "look_speed"],
-		["Auto-fire", "On" if controller.auto_fire else "Off", "toggle", "auto"],
-		["Character faces", "Movement" if GameSettings.face_movement else "Camera", "toggle", "face"],
 		["Button layout", "Edit", "action", "edit_layout"],
 	]
 
@@ -172,11 +170,6 @@ func _settings_input(event: InputEvent) -> void:
 					GameSettings.gyro_enabled = not GameSettings.gyro_enabled
 				"gyro_inv":
 					GameSettings.gyro_inverted = not GameSettings.gyro_inverted
-				"auto":
-					controller.auto_fire = not controller.auto_fire
-					GameSettings.auto_fire = controller.auto_fire
-				"face":
-					GameSettings.face_movement = not GameSettings.face_movement
 		elif defs[i][2] == "number":
 			var step := 0.0
 			if r.minus.has_point(pos):
@@ -209,7 +202,7 @@ func _draw_settings(vs: Vector2) -> void:
 			draw_rect(r.value, Color(1, 1, 1, 0.4), false, 2.0)
 			_text(defs[i][1], r.value.get_center() + Vector2(0, 9), 24, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 		elif defs[i][2] == "toggle":
-			var on: bool = defs[i][1] in ["On", "Inverted", "Movement"]
+			var on: bool = defs[i][1] in ["On", "Inverted"]
 			draw_rect(r.value, Color(0.25, 0.75, 0.4, 0.85) if on else Color(1, 1, 1, 0.12))
 			draw_rect(r.value, Color(1, 1, 1, 0.4), false, 2.0)
 			_text(defs[i][1], r.value.get_center() + Vector2(0, 9), 24, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
@@ -433,8 +426,6 @@ func _button_active(id: String) -> bool:
 	match id:
 		"fire", "fire_left":
 			return player.trigger_held
-		"auto":
-			return controller.auto_fire
 		"crouch":
 			return player.crouching
 		"lean_left":

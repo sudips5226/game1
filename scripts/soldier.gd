@@ -58,10 +58,6 @@ var sprinting := false
 var lean_target := 0.0          # -1 peek left, 0 none, 1 peek right
 var lean := 0.0                 # smoothed towards lean_target
 var _stance := 0.0              # 0 standing .. 1 crouched, smoothed
-var _body_turn := 0.0           # how far the body is turned from the aim, to face where it runs
-## false (default, PUBG style): the body always faces the camera / aim and the legs step in any direction.
-## true (Free Fire style): when running without shooting, the body turns to face the way it's moving.
-var turn_body_to_movement := false
 var _last_shot_time := -100.0
 var _jump_requested := false
 
@@ -73,7 +69,7 @@ var protected_until := 0.0
 var last_attacker: Soldier = null
 var last_hurt_time := -100.0
 
-var _visual: Node3D             # turns to face movement and tilts when peeking
+var _visual: Node3D             # tilts when peeking; the body always faces the aim (PUBG style)
 var _model: SoldierModel        # the animated body inside _visual
 var _dead_time := 0.0
 var _shape: CollisionShape3D
@@ -198,29 +194,8 @@ func _physics_process(delta: float) -> void:
 		velocity.y -= GRAVITY * delta
 	_jump_requested = false
 	move_and_slide()
-	_update_body_turn(delta)
 
 	_update_weapon(delta)
-
-
-## Free Fire style (optional): when running without shooting, the body turns to face the way
-## it's moving; when shooting it snaps back to face the aim.
-func _update_body_turn(delta: float) -> void:
-	if not turn_body_to_movement:
-		_body_turn = 0.0
-		_visual.rotation.y = 0.0
-		return
-	var want := 0.0
-	var flat := Vector2(velocity.x, velocity.z)
-	var shooting := trigger_held or GameClock.now - _last_shot_time < 0.5
-	if flat.length() > 1.0 and not shooting and absf(lean) < 0.2:
-		var move_yaw := atan2(-velocity.x, -velocity.z)
-		want = wrapf(move_yaw - aim_yaw, -PI, PI)
-	if shooting:
-		_body_turn = 0.0
-	else:
-		_body_turn = lerp_angle(_body_turn, want, minf(1.0, delta * 12.0))
-	_visual.rotation.y = _body_turn
 
 
 func _update_stance(delta: float) -> void:
@@ -380,7 +355,6 @@ func respawn(pos: Vector3, yaw: float) -> void:
 	lean_target = 0.0
 	lean = 0.0
 	_stance = 0.0
-	_body_turn = 0.0
 	_update_stance(0.0)
 	_visual.rotation.y = 0.0
 	_model.reset()
