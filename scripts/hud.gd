@@ -23,6 +23,10 @@ var _last_killer_name := ""
 var _ended_at := -1.0
 var _menu_open := false
 var _menu_choice := 1
+var _settings_open := false
+
+const GEAR_POS := Vector2(56, 56)
+const GEAR_R := 30.0
 
 
 func setup(p_controller: PlayerController, p_match: Match) -> void:
@@ -81,6 +85,136 @@ func _menu_input(event: InputEvent) -> void:
 		_start()
 
 
+# --- settings screen --------------------------------------------------------
+
+func _is_gear_tap(event: InputEvent) -> bool:
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_P:
+		return true
+	var pos := Vector2.INF
+	if event is InputEventScreenTouch and event.pressed:
+		pos = event.position
+	elif event is InputEventMouseButton and event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		pos = event.position
+	return pos != Vector2.INF and pos.distance_to(GEAR_POS) <= GEAR_R * 1.4
+
+
+func _open_settings() -> void:
+	_settings_open = true
+	controller.touches.clear()
+	controller._refresh_touch_state()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	get_tree().paused = true
+
+
+func _close_settings() -> void:
+	_settings_open = false
+	GameSettings.save_settings()
+	get_tree().paused = false
+
+
+## Rows: [label, value text, kind]. kind "toggle" = tap the value, "number" = - / + buttons.
+func _settings_rows() -> Array:
+	return [
+		["Gyro aiming", "On" if GameSettings.gyro_enabled else "Off", "toggle", "gyro"],
+		["Gyro speed", "%.1f" % GameSettings.gyro_speed, "number", "gyro_speed"],
+		["Gyro direction", "Inverted" if GameSettings.gyro_inverted else "Normal", "toggle", "gyro_inv"],
+		["Touch look speed", "%.1f" % GameSettings.look_speed, "number", "look_speed"],
+		["Auto-fire", "On" if controller.auto_fire else "Off", "toggle", "auto"],
+	]
+
+
+func _settings_layout(vs: Vector2) -> Dictionary:
+	var w := minf(620.0, vs.x - 80)
+	var x := vs.x / 2 - w / 2
+	var y := vs.y * 0.2
+	var rows: Array = []
+	for i in _settings_rows().size():
+		var ry := y + 30 + i * 62
+		rows.append({
+			"label": Vector2(x, ry + 36),
+			"value": Rect2(Vector2(x + w - 250, ry), Vector2(250, 52)),
+			"minus": Rect2(Vector2(x + w - 250, ry), Vector2(64, 52)),
+			"plus": Rect2(Vector2(x + w - 64, ry), Vector2(64, 52)),
+		})
+	var bottom := y + 30 + rows.size() * 62 + 18
+	return {
+		"rows": rows,
+		"resume": Rect2(Vector2(vs.x / 2 + 10, bottom), Vector2(220, 60)),
+		"quit": Rect2(Vector2(vs.x / 2 - 230, bottom), Vector2(220, 60)),
+	}
+
+
+func _settings_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo \
+			and event.physical_keycode in [KEY_ESCAPE, KEY_P]:
+		_close_settings()
+		return
+	var pos := Vector2.INF
+	if event is InputEventScreenTouch and event.pressed:
+		pos = event.position
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		pos = event.position
+	if pos == Vector2.INF:
+		return
+	var l := _settings_layout(get_viewport_rect().size)
+	var defs := _settings_rows()
+	for i in defs.size():
+		var r: Dictionary = l.rows[i]
+		var id: String = defs[i][3]
+		if defs[i][2] == "toggle" and r.value.has_point(pos):
+			match id:
+				"gyro":
+					GameSettings.gyro_enabled = not GameSettings.gyro_enabled
+				"gyro_inv":
+					GameSettings.gyro_inverted = not GameSettings.gyro_inverted
+				"auto":
+					controller.auto_fire = not controller.auto_fire
+					GameSettings.auto_fire = controller.auto_fire
+		elif defs[i][2] == "number":
+			var step := 0.0
+			if r.minus.has_point(pos):
+				step = -0.2
+			elif r.plus.has_point(pos):
+				step = 0.2
+			if step != 0.0:
+				match id:
+					"gyro_speed":
+						GameSettings.gyro_speed = clampf(snappedf(GameSettings.gyro_speed + step, 0.1), 0.4, 4.0)
+					"look_speed":
+						GameSettings.look_speed = clampf(snappedf(GameSettings.look_speed + step, 0.1), 0.4, 3.0)
+	if l.resume.has_point(pos):
+		_close_settings()
+	elif l.quit.has_point(pos):
+		_close_settings()
+		get_tree().reload_current_scene()
+
+
+func _draw_settings(vs: Vector2) -> void:
+	draw_rect(Rect2(Vector2.ZERO, vs), Color(0.05, 0.06, 0.08, 0.82))
+	_text("SETTINGS", Vector2(vs.x / 2, vs.y * 0.2), 36, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	var l := _settings_layout(vs)
+	var defs := _settings_rows()
+	for i in defs.size():
+		var r: Dictionary = l.rows[i]
+		_text(defs[i][0], r.label, 24, WHITE)
+		if defs[i][2] == "toggle":
+			var on: bool = defs[i][1] in ["On", "Inverted"]
+			draw_rect(r.value, Color(0.25, 0.75, 0.4, 0.85) if on else Color(1, 1, 1, 0.12))
+			draw_rect(r.value, Color(1, 1, 1, 0.4), false, 2.0)
+			_text(defs[i][1], r.value.get_center() + Vector2(0, 9), 24, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+		else:
+			for b in [r.minus, r.plus]:
+				draw_rect(b, Color(1, 1, 1, 0.15))
+				draw_rect(b, Color(1, 1, 1, 0.4), false, 2.0)
+			_text("-", r.minus.get_center() + Vector2(0, 11), 32, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+			_text("+", r.plus.get_center() + Vector2(0, 11), 32, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+			_text(defs[i][1], r.value.get_center() + Vector2(0, 9), 24, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	draw_rect(l.resume, Color(0.25, 0.75, 0.4, 0.9))
+	_text("RESUME", l.resume.get_center() + Vector2(0, 10), 26, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	draw_rect(l.quit, Color(0.8, 0.25, 0.2, 0.8))
+	_text("QUIT MATCH", l.quit.get_center() + Vector2(0, 10), 22, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+
+
 func _start() -> void:
 	_menu_open = false
 	start_requested.emit(_menu_choice)
@@ -120,6 +254,14 @@ func _input(event: InputEvent) -> void:
 		_menu_input(event)
 		get_viewport().set_input_as_handled()
 		return
+	if _settings_open:
+		_settings_input(event)
+		get_viewport().set_input_as_handled()
+		return
+	if match_node.started and not match_node.is_over() and _is_gear_tap(event):
+		_open_settings()
+		get_viewport().set_input_as_handled()
+		return
 	if not match_node.is_over() or GameClock.now - _ended_at < 1.5:
 		return
 	var tapped: bool = (event is InputEventScreenTouch and event.pressed) \
@@ -139,6 +281,9 @@ func _draw() -> void:
 		return
 	if not match_node.started:
 		return
+	if _settings_open:
+		_draw_settings(size)
+		return
 	if _damage_flash > 0.0:
 		_draw_damage_edges(size, _damage_flash / 0.45)
 	if match_node.is_over():
@@ -156,6 +301,7 @@ func _draw() -> void:
 		_draw_dead(size)
 	if controller.touch_mode:
 		_draw_touch_controls()
+	_draw_gear()
 
 
 func _text(t: String, pos: Vector2, font_size: int, color: Color, align := HORIZONTAL_ALIGNMENT_LEFT) -> void:
@@ -294,6 +440,17 @@ func _draw_menu(vs: Vector2) -> void:
 func _wrapped(t: String, rect: Rect2, font_size: int) -> void:
 	draw_multiline_string(_font, rect.position + Vector2(0, font_size), t, HORIZONTAL_ALIGNMENT_CENTER,
 		rect.size.x, font_size, 3, Color(1, 1, 1, 0.85))
+
+
+func _draw_gear() -> void:
+	draw_circle(GEAR_POS, GEAR_R, Color(0, 0, 0, 0.35))
+	draw_arc(GEAR_POS, GEAR_R, 0, TAU, 32, Color(1, 1, 1, 0.5), 2.0)
+	# simple gear: a ring with teeth
+	draw_arc(GEAR_POS, 10.0, 0, TAU, 24, WHITE, 4.0)
+	for i in 8:
+		var a := i * TAU / 8.0
+		var d := Vector2(cos(a), sin(a))
+		draw_line(GEAR_POS + d * 12.0, GEAR_POS + d * 18.0, WHITE, 4.0)
 
 
 func _draw_end_screen(size: Vector2) -> void:

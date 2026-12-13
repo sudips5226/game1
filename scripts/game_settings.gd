@@ -1,0 +1,40 @@
+class_name GameSettings
+extends RefCounted
+## Player settings, saved on the phone between matches.
+
+const PATH := "user://settings.cfg"
+
+static var difficulty := 1
+static var gyro_enabled := true
+static var gyro_speed := 1.6          # 1.0 = turning the phone 90 degrees turns you 90 degrees
+static var gyro_inverted := false
+static var look_speed := 1.0          # multiplier for drag-to-look
+static var auto_fire := true
+
+static var _loaded := false
+
+
+static func load_settings() -> void:
+	if _loaded:
+		return
+	_loaded = true
+	var cfg := ConfigFile.new()
+	if cfg.load(PATH) != OK:
+		return
+	difficulty = clampi(int(cfg.get_value("game", "difficulty", difficulty)), 0, 2)
+	gyro_enabled = bool(cfg.get_value("controls", "gyro_enabled", gyro_enabled))
+	gyro_speed = clampf(float(cfg.get_value("controls", "gyro_speed", gyro_speed)), 0.4, 4.0)
+	gyro_inverted = bool(cfg.get_value("controls", "gyro_inverted", gyro_inverted))
+	look_speed = clampf(float(cfg.get_value("controls", "look_speed", look_speed)), 0.3, 3.0)
+	auto_fire = bool(cfg.get_value("controls", "auto_fire", auto_fire))
+
+
+static func save_settings() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("game", "difficulty", difficulty)
+	cfg.set_value("controls", "gyro_enabled", gyro_enabled)
+	cfg.set_value("controls", "gyro_speed", gyro_speed)
+	cfg.set_value("controls", "gyro_inverted", gyro_inverted)
+	cfg.set_value("controls", "look_speed", look_speed)
+	cfg.set_value("controls", "auto_fire", auto_fire)
+	cfg.save(PATH)

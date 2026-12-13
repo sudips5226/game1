@@ -35,6 +35,11 @@ jobs:
             echo "::error::Script errors found"; exit 1
           fi
 
+      - name: Check gyro maths
+        run: |
+          ./godot --headless --path . --script res://tests/gyro_test.gd 2>&1 | tee gyro.log
+          grep -q "^PASS" gyro.log
+
       - name: Play bot-only matches
         run: |
           for seed in 1 2 3; do

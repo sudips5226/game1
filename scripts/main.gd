@@ -23,8 +23,6 @@ var autoplay := false
 var force_touch_ui := false
 var overview_camera: Camera3D
 
-const SETTINGS_PATH := "user://settings.cfg"
-
 
 func _ready() -> void:
 	var kills := 30
@@ -82,6 +80,7 @@ func _ready() -> void:
 		controller.set_process_input(false)
 
 	var layer := CanvasLayer.new()
+	layer.process_mode = Node.PROCESS_MODE_ALWAYS  # the settings screen works while paused
 	add_child(layer)
 	hud = Hud.new()
 	layer.add_child(hud)
@@ -121,19 +120,15 @@ func start_match(difficulty: int) -> void:
 
 
 func _load_difficulty() -> int:
-	var cfg := ConfigFile.new()
-	if cfg.load(SETTINGS_PATH) != OK:
-		return 1
-	return clampi(int(cfg.get_value("game", "difficulty", 1)), 0, 2)
+	GameSettings.load_settings()
+	return GameSettings.difficulty
 
 
 func _save_difficulty(difficulty: int) -> void:
 	if autoplay:
 		return
-	var cfg := ConfigFile.new()
-	cfg.load(SETTINGS_PATH)
-	cfg.set_value("game", "difficulty", difficulty)
-	cfg.save(SETTINGS_PATH)
+	GameSettings.difficulty = difficulty
+	GameSettings.save_settings()
 
 
 func _build_environment() -> void:

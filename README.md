@@ -32,6 +32,11 @@ dying, with a moment of spawn protection.
 | **R**: reload | R |
 | **AUTO**: auto-fire on/off (shoots by itself when the crosshair is on an enemy) | T |
 
+**Gyro aiming** is on by default: turn or tilt the phone to aim, and use your thumb for big turns.
+The gear button (top left, or P on a keyboard) pauses the match and opens settings: gyro on/off, gyro speed,
+gyro direction (flip it if turning the phone moves the view the wrong way), touch look speed and auto-fire.
+Settings are saved on the phone.
+
 Aim assist gently pulls your aim towards an enemy near the crosshair while you're moving, looking or shooting.
 Headshots do double damage. Crates 1.2 m tall can be shot over; racks, containers and tall crates block bullets.
 

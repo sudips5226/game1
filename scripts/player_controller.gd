@@ -9,6 +9,7 @@ extends Node
 ##   FIRE button - hold to shoot; you can drag on it to aim at the same time
 ##   R button    - reload
 ##   AUTO button - auto-fire on/off: shoots by itself when the crosshair is on an enemy
+##   gyro        - tilt / turn the phone to aim (on by default, adjustable in settings)
 ##
 ## Keyboard: WASD to move, mouse to look (click to grab the mouse, Esc to release),
 ## left click to shoot, R to reload, T to toggle auto-fire.
@@ -23,6 +24,7 @@ const STICK_RADIUS := 80.0
 const ASSIST_ANGLE := deg_to_rad(7.0)
 const ASSIST_SPEED := deg_to_rad(22.0)   # how fast aim assist pulls, per second
 const AUTO_FIRE_ANGLE := deg_to_rad(1.6)
+const GYRO_DEADZONE := 0.015             # rad/s, ignores sensor drift when the phone is still
 
 var soldier: Soldier
 var match_node: Match
@@ -47,7 +49,8 @@ func setup(p_soldier: Soldier, p_match: Match) -> void:
 	soldier.is_player = true
 	soldier.move_speed = 5.2
 	touch_mode = DisplayServer.is_touchscreen_available()
-	auto_fire = touch_mode
+	GameSettings.load_settings()
+	auto_fire = GameSettings.auto_fire and touch_mode
 
 	pivot = Node3D.new()
 	pivot.position = Vector3(0, Soldier.EYE_HEIGHT, 0)
@@ -121,6 +124,8 @@ func _handle_touch(e: InputEventScreenTouch) -> void:
 			role = "button"
 		elif e.position.distance_to(l.auto) <= l.auto_r * 1.2:
 			auto_fire = not auto_fire
+			GameSettings.auto_fire = auto_fire
+			GameSettings.save_settings()
 			role = "button"
 		elif e.position.x < l.move_zone_x:
 			role = "move"
@@ -138,7 +143,7 @@ func _handle_drag(e: InputEventScreenDrag) -> void:
 	var t: Dictionary = touches[e.index]
 	t.pos = e.position
 	if t.role == "look" or t.role == "fire":
-		_look(e.relative * TOUCH_LOOK_SENS)
+		_look(e.relative * TOUCH_LOOK_SENS * GameSettings.look_speed)
 	elif t.role == "move":
 		# drag the stick's base along if the thumb goes far past the edge
 		var off: Vector2 = t.pos - t.origin
@@ -199,6 +204,7 @@ func _physics_process(delta: float) -> void:
 	var basis := Basis(Vector3.UP, soldier.aim_yaw)
 	soldier.wish_dir = basis * Vector3(move.x, 0, move.y)
 
+	_apply_gyro(delta)
 	var firing_input := _fire_button_held or _mouse_fire
 	_input_active_time = maxf(0.0, _input_active_time - delta)
 	if touch_mode and (firing_input or _input_active_time > 0.0 or move.length() > 0.2):
@@ -210,6 +216,41 @@ func _physics_process(delta: float) -> void:
 	soldier.trigger_held = firing_input or (auto_fire and crosshair_on_enemy)
 	if soldier.ammo == 0 and not soldier.reloading:
 		soldier.start_reload()
+
+
+## Turning the phone turns the view, like PUBG Mobile's gyroscope option.
+## Works however the phone is tilted: turning around the real-world vertical axis turns you
+## left/right, and tilting around the screen's horizontal axis looks up/down.
+func _apply_gyro(delta: float) -> void:
+	if not touch_mode or not GameSettings.gyro_enabled:
+		return
+	var turn := gyro_turn_rates(Input.get_gyroscope(), Input.get_gravity())
+	if turn == Vector2.ZERO:
+		return
+	var flip := -1.0 if GameSettings.gyro_inverted else 1.0
+	var speed := GameSettings.gyro_speed * flip
+	soldier.aim_yaw = wrapf(soldier.aim_yaw + turn.x * speed * delta, -PI, PI)
+	soldier.aim_pitch = clampf(soldier.aim_pitch + turn.y * speed * delta, -PITCH_LIMIT, PITCH_LIMIT)
+	if turn.length() > 0.15:
+		_input_active_time = 0.25
+
+
+## Converts the phone's rotation rate into (yaw rate, pitch rate) in rad/s.
+## Positive yaw = turn left, positive pitch = look up (same as Soldier.aim_yaw / aim_pitch).
+## rate and gravity are in the screen's frame: x right, y up, z out of the screen.
+static func gyro_turn_rates(rate: Vector3, gravity: Vector3) -> Vector2:
+	if rate.length() < GYRO_DEADZONE:
+		return Vector2.ZERO
+	var up := Vector3.UP
+	if gravity.length() > 1.0:
+		up = gravity.normalized()
+		if up.y < 0.0:
+			up = -up  # the top edge of the screen is always the higher one when playing
+	var pitch_axis := up.cross(Vector3.BACK)
+	if pitch_axis.length() < 0.1:
+		pitch_axis = Vector3.RIGHT  # phone lying flat
+	pitch_axis = pitch_axis.normalized()
+	return Vector2(rate.dot(up), rate.dot(pitch_axis))
 
 
 ## Ray from the camera through the crosshair: where the bullets should go.
