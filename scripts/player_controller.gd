@@ -7,7 +7,9 @@ extends Node
 ##   left side   - floating stick: put your thumb down anywhere and drag to move
 ##   right side  - drag anywhere to look around
 ##   FIRE button - hold to shoot; you can drag on it to aim at the same time
-##   push the move stick up past its ring - sprint (shooting stops it)
+##   move stick  - a light push walks, a full push runs
+##   push the move stick up past its ring - sprint; let go while it's up there to lock sprint on
+##                 (PUBG auto-sprint), touch the stick again to stop. Shooting stops a sprint.
 ##   JUMP / CROUCH, PEEK L / PEEK R (tap to lean out around cover, tap again to stand straight)
 ##   R button    - reload
 ##   gyro        - tilt / turn the phone to aim (on by default, adjustable in settings)
@@ -28,6 +30,9 @@ const ASSIST_SPEED := deg_to_rad(22.0)   # how fast aim assist pulls, per second
 const ON_TARGET_ANGLE := deg_to_rad(1.6)     # crosshair turns red this close to an enemy
 const GYRO_DEADZONE := 0.015             # rad/s, ignores sensor drift when the phone is still
 const SPRINT_PUSH := 1.25                # push the stick this far up (x its radius) to sprint
+const STICK_DEADZONE := 0.12
+const WALK_PUSH := 0.55                  # pushes lighter than this walk
+const WALK_SPEED := 0.4                  # walking pace as a fraction of running
 
 var soldier: Soldier
 var match_node: Match
@@ -40,6 +45,7 @@ var touches := {}                 # index -> {role, origin, pos}
 var _move_vec := Vector2.ZERO
 var _fire_button_held := false
 var _sprint_stick := false
+var sprint_locked := false
 var _mouse_fire := false
 var _input_active_time := 0.0
 var aim_point := Vector3.ZERO
@@ -50,7 +56,7 @@ func setup(p_soldier: Soldier, p_match: Match) -> void:
 	soldier = p_soldier
 	match_node = p_match
 	soldier.is_player = true
-	soldier.move_speed = 5.2
+	soldier.move_speed = GameSettings.tune("run_speed")
 	touch_mode = DisplayServer.is_touchscreen_available()
 	GameSettings.load_settings()
 
@@ -150,11 +156,15 @@ func _handle_touch(e: InputEventScreenTouch) -> void:
 		var role := _button_at(e.position, l)
 		if role == "":
 			role = "move" if e.position.x < l.move_zone_x else "look"
+			if role == "move":
+				sprint_locked = false   # touching the stick again cancels auto-sprint
 		elif role != "fire" and role != "fire_left":
 			_press_button(role)
 			role = "button"
 		touches[e.index] = {"role": role, "origin": e.position, "pos": e.position}
 	else:
+		if touches.has(e.index) and touches[e.index].role == "move" and _sprint_stick:
+			sprint_locked = true    # let go while pushed into the sprint zone: keep sprinting
 		touches.erase(e.index)
 	_refresh_touch_state()
 
@@ -203,6 +213,19 @@ func _look(delta_deg: Vector2) -> void:
 	_input_active_time = 0.25
 
 
+## Stick position -> movement: a dead zone in the middle, a light push walks, a full push runs.
+static func stick_to_move(stick: Vector2) -> Vector2:
+	var mag := stick.length()
+	if mag < STICK_DEADZONE:
+		return Vector2.ZERO
+	var pace := WALK_SPEED
+	if mag >= WALK_PUSH + 0.15:
+		pace = 1.0
+	elif mag > WALK_PUSH:
+		pace = lerpf(WALK_SPEED, 1.0, (mag - WALK_PUSH) / 0.15)
+	return stick.normalized() * pace
+
+
 func move_stick() -> Dictionary:
 	for t in touches.values():
 		if t.role == "move":
@@ -221,7 +244,12 @@ func _physics_process(delta: float) -> void:
 		soldier.wish_dir = Vector3.ZERO
 		return
 
-	var move := _move_vec
+	var move := stick_to_move(_move_vec)
+	var stick_held := not move_stick().is_empty()
+	if sprint_locked and not stick_held:
+		move = Vector2(0, -1)
+	if sprint_locked and (_fire_button_held or _mouse_fire or soldier.crouching or not soldier.sprinting and soldier.trigger_held):
+		sprint_locked = false
 	if not touch_mode:
 		move = Vector2(
 			float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
@@ -230,7 +258,8 @@ func _physics_process(delta: float) -> void:
 	# stick/keys are relative to where the player is facing
 	var basis := Basis(Vector3.UP, soldier.aim_yaw)
 	soldier.wish_dir = basis * Vector3(move.x, 0, move.y)
-	var want_sprint := _sprint_stick if touch_mode else Input.is_physical_key_pressed(KEY_SHIFT)
+	var want_sprint := (_sprint_stick or (sprint_locked and not stick_held)) if touch_mode \
+		else Input.is_physical_key_pressed(KEY_SHIFT)
 	if want_sprint and not soldier.trigger_held:
 		soldier.sprinting = true
 		soldier.crouching = false
@@ -288,10 +317,17 @@ static func gyro_turn_rates(rate: Vector3, gravity: Vector3) -> Vector2:
 	return Vector2(rate.dot(up), rate.dot(pitch_axis))
 
 
-## Camera follows crouching (lower) and peeking (slides to that side).
+## Camera framing from the tuning settings; follows crouching (lower) and peeking (slides to that side).
 func _update_camera_offset() -> void:
-	pivot.position = Vector3(soldier.lean * Soldier.LEAN_SHIFT, soldier.eye_height() + 0.1, 0)
-	spring.position.x = 0.8 if soldier.lean >= -0.2 else lerpf(0.8, -0.8, clampf(-soldier.lean, 0.0, 1.0))
+	var side := GameSettings.tune("cam_side")
+	pivot.position = Vector3(soldier.lean * Soldier.LEAN_SHIFT, soldier.eye_height(), 0)
+	spring.position.x = side if soldier.lean >= -0.2 else lerpf(side, -side, clampf(-soldier.lean, 0.0, 1.0))
+	spring.position.y = GameSettings.tune("cam_height")
+	spring.spring_length = GameSettings.tune("cam_distance")
+	camera.fov = GameSettings.tune("fov")
+	soldier.move_speed = GameSettings.tune("run_speed")
+	soldier.accel_time = GameSettings.tune("accel_time")
+	soldier.stop_time = GameSettings.tune("stop_time")
 
 
 ## Ray from the camera through the crosshair: where the bullets should go.

@@ -24,7 +24,8 @@ const JUMP_VELOCITY := 6.3      # about a 1 m jump
 const LEAN_ANGLE := 0.26        # radians of body tilt when peeking (about 15 degrees)
 const LEAN_SHIFT := 0.42        # metres the eyes move sideways when peeking
 const GRAVITY := 20.0
-const ACCEL := 40.0
+const STRAFE_SPEED := 0.85      # moving sideways is a bit slower than forwards, like PUBG
+const BACK_SPEED := 0.7         # and moving backwards slower still
 const SPAWN_PROTECTION := 1.5
 
 # Rifle
@@ -43,6 +44,8 @@ var is_player := false
 var health := MAX_HEALTH
 var alive := true
 var move_speed := 5.0
+var accel_time := 0.22          # seconds to reach full speed from standing
+var stop_time := 0.14           # seconds to stop from full speed
 var extra_spread_deg := 0.0     # bots shoot a bit wider than the player
 
 # Set by the controller every physics frame
@@ -180,9 +183,16 @@ func _physics_process(delta: float) -> void:
 			sprinting = false
 	if absf(lean) > 0.3:
 		speed *= 0.75
-	var target_vel := wish_dir.limit_length(1.0) * speed
-	velocity.x = move_toward(velocity.x, target_vel.x, ACCEL * delta)
-	velocity.z = move_toward(velocity.z, target_vel.z, ACCEL * delta)
+	var wish := wish_dir.limit_length(1.0)
+	var target := Vector2(wish.x, wish.z) * speed * direction_factor(wish)
+	var current := Vector2(velocity.x, velocity.z)
+	# speed builds up and dies down over a moment instead of instantly
+	var speeding_up := target.length() > current.length() - 0.05 and target.dot(current) >= 0.0
+	var t := accel_time if speeding_up else stop_time
+	var rate := speed / maxf(t, 0.01) * (1.0 if speeding_up else 1.4)
+	current = current.move_toward(target, rate * delta)
+	velocity.x = current.x
+	velocity.z = current.y
 	if is_on_floor():
 		velocity.y = 0.0
 		if _jump_requested:
@@ -196,6 +206,17 @@ func _physics_process(delta: float) -> void:
 	move_and_slide()
 
 	_update_weapon(delta)
+
+
+## 1.0 forwards, less sideways, least backwards (relative to where the soldier faces).
+func direction_factor(wish: Vector3) -> float:
+	if wish.length() < 0.01:
+		return 1.0
+	var local := Basis(Vector3.UP, aim_yaw).inverse() * wish.normalized()
+	var forwardness := -local.z      # 1 forwards, 0 sideways, -1 backwards
+	if forwardness >= 0.0:
+		return lerpf(STRAFE_SPEED, 1.0, forwardness)
+	return lerpf(STRAFE_SPEED, BACK_SPEED, -forwardness)
 
 
 func _update_stance(delta: float) -> void:
