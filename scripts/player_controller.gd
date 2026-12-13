@@ -13,6 +13,9 @@ extends Node
 ##   JUMP / CROUCH, PEEK L / PEEK R (tap to lean out around cover, tap again to stand straight)
 ##   SCOPE       - tap to aim down sights (zoom, tighter shots, slower moving), tap again to stop
 ##   SWAP        - switch between rifle and shotgun
+##   PRONE       - lie down (tap again, CROUCH or JUMP to get up)
+##   EYE         - hold and drag to look around without turning your soldier (PUBG free look)
+##   JUMP        - in front of waist-high cover, climbs over it (vault)
 ##   R button    - reload
 ##   gyro        - tilt / turn the phone to aim (on by default, adjustable in settings)
 ##
@@ -48,6 +51,8 @@ var _move_vec := Vector2.ZERO
 var _fire_button_held := false
 var _sprint_stick := false
 var sprint_locked := false
+var free_look := Vector2.ZERO     # camera-only yaw / pitch offset while the EYE button is held
+var free_looking := false
 var _mouse_fire := false
 var _input_active_time := 0.0
 var aim_point := Vector3.ZERO
@@ -122,6 +127,8 @@ func _input(event: InputEvent) -> void:
 				soldier.switch_weapon(0)
 			KEY_2:
 				soldier.switch_weapon(1)
+			KEY_Z:
+				_press_button("prone")
 			KEY_Q:
 				_press_button("lean_left")
 			KEY_E:
@@ -151,7 +158,16 @@ func _press_button(id: String) -> void:
 		"jump":
 			soldier.jump()
 		"crouch":
-			soldier.crouching = not soldier.crouching
+			if soldier.prone:
+				soldier.prone = false
+				soldier.crouching = true
+			else:
+				soldier.crouching = not soldier.crouching
+		"prone":
+			soldier.prone = not soldier.prone
+			if soldier.prone:
+				soldier.crouching = false
+				sprint_locked = false
 		"lean_left":
 			soldier.lean_target = 0.0 if soldier.lean_target < 0.0 else -1.0
 		"lean_right":
@@ -173,7 +189,7 @@ func _handle_touch(e: InputEventScreenTouch) -> void:
 			role = "move" if e.position.x < l.move_zone_x else "look"
 			if role == "move":
 				sprint_locked = false   # touching the stick again cancels auto-sprint
-		elif role != "fire" and role != "fire_left":
+		elif role != "fire" and role != "fire_left" and role != "eye":
 			_press_button(role)
 			role = "button"
 		touches[e.index] = {"role": role, "origin": e.position, "pos": e.position}
@@ -191,6 +207,10 @@ func _handle_drag(e: InputEventScreenDrag) -> void:
 	t.pos = e.position
 	if t.role == "look" or t.role == "fire":
 		_look(e.relative * TOUCH_LOOK_SENS * GameSettings.look_speed * _zoom_factor())
+	elif t.role == "eye":
+		var d: Vector2 = e.relative * TOUCH_LOOK_SENS * GameSettings.look_speed
+		free_look.x = clampf(free_look.x - deg_to_rad(d.x), -2.6, 2.6)
+		free_look.y = clampf(free_look.y - deg_to_rad(d.y), -1.0, 1.0)
 	elif t.role == "move":
 		# drag the stick's base along if the thumb goes far past the edge,
 		# except upwards, where pushing past the ring means "sprint"
@@ -205,7 +225,10 @@ func _refresh_touch_state() -> void:
 	_move_vec = Vector2.ZERO
 	_fire_button_held = false
 	_sprint_stick = false
+	free_looking = false
 	for t in touches.values():
+		if t.role == "eye":
+			free_looking = true
 		if t.role == "move":
 			var off: Vector2 = t.pos - t.origin
 			_move_vec = (off / STICK_RADIUS).limit_length(1.0)
@@ -292,10 +315,14 @@ func _physics_process(delta: float) -> void:
 	if touch_mode and (firing_input or _input_active_time > 0.0):
 		_aim_assist(delta)
 
-	_update_aim_point()
-	pivot.rotation.x = soldier.aim_pitch
+	if not free_looking:
+		# let go of EYE: the camera swings back behind the soldier
+		free_look = free_look.move_toward(Vector2.ZERO, delta * 8.0)
+	pivot.rotation = Vector3(soldier.aim_pitch + free_look.y, free_look.x, 0)
 	_update_camera_offset()
-	soldier.aim_target_override = aim_point
+	_update_aim_point()
+	# while free-looking, bullets still go where the soldier faces, not where the camera looks
+	soldier.aim_target_override = aim_point if free_look.length() < 0.05 else null
 	soldier.trigger_held = firing_input
 	if soldier.ammo == 0 and not soldier.reloading:
 		soldier.start_reload()
@@ -345,16 +372,18 @@ func _zoom_factor() -> float:
 
 
 ## Camera framing from the tuning settings; follows crouching (lower) and peeking (slides to that side).
-## Scoping in pulls the camera close over the shoulder and zooms in.
+## Scoping in moves the camera to the soldier's eyes and zooms in (first person through the sight,
+## like PUBG), hiding your own body so it doesn't block the view.
 func _update_camera_offset() -> void:
 	var dt := get_physics_process_delta_time()
 	_ads_blend = move_toward(_ads_blend, 1.0 if soldier.aiming and soldier.alive else 0.0, dt / 0.15)
-	var side := lerpf(GameSettings.tune("cam_side"), 0.42, _ads_blend)
+	var side := lerpf(GameSettings.tune("cam_side"), 0.0, _ads_blend)
 	pivot.position = Vector3(soldier.lean * Soldier.LEAN_SHIFT, soldier.eye_height(), 0)
 	spring.position.x = side if soldier.lean >= -0.2 else lerpf(side, -side, clampf(-soldier.lean, 0.0, 1.0))
-	spring.position.y = lerpf(GameSettings.tune("cam_height"), 0.12, _ads_blend)
-	spring.spring_length = lerpf(GameSettings.tune("cam_distance"), 1.0, _ads_blend)
+	spring.position.y = lerpf(GameSettings.tune("cam_height"), 0.02, _ads_blend)
+	spring.spring_length = lerpf(GameSettings.tune("cam_distance"), 0.0, _ads_blend)
 	camera.fov = GameSettings.tune("fov") * _zoom_factor()
+	soldier.set_body_visible(_ads_blend < 0.6)
 	soldier.move_speed = GameSettings.tune("run_speed")
 	soldier.accel_time = GameSettings.tune("accel_time")
 	soldier.stop_time = GameSettings.tune("stop_time")

@@ -22,6 +22,8 @@ const DEFAULTS := {
 	"lean_right": {"pos": Vector2(1114, 336), "r": 36.0, "label": "PEEK R"},
 	"scope": {"pos": Vector2(1200, 470), "r": 44.0, "label": "SCOPE"},
 	"swap": {"pos": Vector2(470, 668), "r": 38.0, "label": "SWAP"},
+	"prone": {"pos": Vector2(1030, 170), "r": 40.0, "label": "PRONE"},
+	"eye": {"pos": Vector2(1209, 64), "r": 36.0, "label": "EYE"},
 }
 
 const MIN_SCALE := 0.6

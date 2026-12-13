@@ -22,6 +22,10 @@ const HEIGHT := 1.8
 const CROUCH_HEIGHT := 1.35
 const CROUCH_EYE := 1.12
 const CROUCH_SPEED := 0.5       # fraction of normal speed
+const PRONE_HEIGHT := 0.8       # hitbox height lying down
+const PRONE_EYE := 0.5
+const PRONE_SPEED := 0.22
+const VAULT_TIME := 0.5         # seconds to climb over a crate
 const SPRINT_SPEED := 1.4       # multiple of normal speed
 const JUMP_VELOCITY := 6.3      # about a 1 m jump
 const LEAN_ANGLE := 0.26        # radians of body tilt when peeking (about 15 degrees)
@@ -52,7 +56,14 @@ var trigger_held := false
 var aim_target_override = null
 
 var crouching := false
+var prone := false
 var sprinting := false
+var vaulting := false
+var _vault_t := 0.0
+var _vault_from := Vector3.ZERO
+var _vault_to := Vector3.ZERO
+var _vault_peak := 0.0
+var _prone_blend := 0.0          # 0 not prone .. 1 lying flat, smoothed
 var lean_target := 0.0          # -1 peek left, 0 none, 1 peek right
 var lean := 0.0                 # smoothed towards lean_target
 var _stance := 0.0              # 0 standing .. 1 crouched, smoothed
@@ -135,15 +146,15 @@ func _build_visuals() -> void:
 
 
 func current_height() -> float:
-	return lerpf(HEIGHT, CROUCH_HEIGHT, _stance)
+	return lerpf(lerpf(HEIGHT, CROUCH_HEIGHT, _stance), PRONE_HEIGHT, _prone_blend)
 
 
 func eye_height() -> float:
-	return lerpf(EYE_HEIGHT, CROUCH_EYE, _stance)
+	return lerpf(lerpf(EYE_HEIGHT, CROUCH_EYE, _stance), PRONE_EYE, _prone_blend)
 
 
 func head_hit_height() -> float:
-	return eye_height() - 0.13
+	return lerpf(eye_height() - 0.13, 0.62, _prone_blend)
 
 
 func eye_position() -> Vector3:
@@ -151,7 +162,7 @@ func eye_position() -> Vector3:
 
 
 func chest_position() -> Vector3:
-	var h := lerpf(CHEST_HEIGHT, 0.75, _stance)
+	var h := lerpf(lerpf(CHEST_HEIGHT, 0.75, _stance), 0.35, _prone_blend)
 	return global_position + global_basis * Vector3(lean * LEAN_SHIFT * 0.6, h, 0)
 
 
@@ -161,6 +172,11 @@ func muzzle_position() -> Vector3:
 
 func jump() -> void:
 	_jump_requested = true
+
+
+## Hide the player's own body while looking through the sight.
+func set_body_visible(v: bool) -> void:
+	_model.visible = v
 
 
 func weapon_id() -> String:
@@ -217,7 +233,15 @@ func _physics_process(delta: float) -> void:
 	rotation.y = aim_yaw
 	_update_stance(delta)
 
+	if vaulting:
+		_update_vault(delta)
+		_update_weapon(delta)
+		return
 	var speed := move_speed
+	if prone:
+		speed *= PRONE_SPEED
+		sprinting = false
+		crouching = false
 	if crouching:
 		speed *= CROUCH_SPEED
 		sprinting = false
@@ -246,9 +270,12 @@ func _physics_process(delta: float) -> void:
 	if is_on_floor():
 		velocity.y = 0.0
 		if _jump_requested:
-			if crouching:
+			if prone:
+				prone = false       # jump while prone = get up to a crouch
+				crouching = true
+			elif crouching:
 				crouching = false   # jump while crouched = stand up
-			else:
+			elif not _try_vault():
 				velocity.y = JUMP_VELOCITY
 	else:
 		velocity.y -= GRAVITY * delta
@@ -257,6 +284,78 @@ func _physics_process(delta: float) -> void:
 	_footsteps(delta)
 
 	_update_weapon(delta)
+
+
+## PUBG-style vault: jumping in front of waist-high cover climbs over it (or onto it if it's deep).
+func _try_vault() -> bool:
+	var space := get_world_3d().direct_space_state
+	var dir := wish_dir
+	dir.y = 0.0
+	if dir.length() < 0.3:
+		dir = Vector3(0, 0, -1).rotated(Vector3.UP, aim_yaw)
+	dir = dir.normalized()
+	var feet := global_position
+	# something solid in front at knee height?
+	var q := PhysicsRayQueryParameters3D.create(feet + Vector3(0, 0.45, 0), feet + Vector3(0, 0.45, 0) + dir * 1.1, 1)
+	var front := space.intersect_ray(q)
+	if front.is_empty():
+		return false
+	# how high is its top?
+	var probe: Vector3 = front.position + dir * 0.25
+	q = PhysicsRayQueryParameters3D.create(probe + Vector3(0, 2.2, 0), Vector3(probe.x, feet.y + 0.2, probe.z), 1)
+	var top := space.intersect_ray(q)
+	if top.is_empty():
+		return false
+	var top_y: float = top.position.y - feet.y
+	if top_y < 0.45 or top_y > 1.45:
+		return false   # too low to bother, or too tall to climb
+	# land on the far side if there's floor there, otherwise on top
+	var far: Vector3 = front.position + dir * 1.5
+	q = PhysicsRayQueryParameters3D.create(Vector3(far.x, feet.y + top_y + 0.3, far.z), Vector3(far.x, feet.y - 0.5, far.z), 1)
+	var below := space.intersect_ray(q)
+	var land: Vector3
+	if not below.is_empty() and below.position.y < feet.y + 0.2:
+		land = Vector3(far.x, feet.y, far.z)
+	else:
+		land = Vector3(probe.x, feet.y + top_y, probe.z) + dir * 0.3
+	# room for the body where we land?
+	var shape := PhysicsShapeQueryParameters3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = RADIUS * 0.9
+	cap.height = HEIGHT
+	shape.shape = cap
+	shape.transform = Transform3D(Basis(), land + Vector3(0, HEIGHT / 2 + 0.05, 0))
+	shape.collision_mask = 1
+	if not space.intersect_shape(shape, 1).is_empty():
+		return false
+	vaulting = true
+	_vault_t = 0.0
+	_vault_from = feet
+	_vault_to = land
+	_vault_peak = feet.y + top_y + 0.15
+	crouching = false
+	aiming = false
+	collision_mask = 0   # pass over the obstacle
+	Sfx.play(_body_audio, Sfx.LAND, -6.0)
+	noise_made.emit(self, Sfx.STEP_RANGE_RUN)
+	return true
+
+
+func _update_vault(delta: float) -> void:
+	_vault_t += delta / VAULT_TIME
+	var t := minf(_vault_t, 1.0)
+	var pos := _vault_from.lerp(_vault_to, smoothstep(0.0, 1.0, t))
+	# rise quickly onto the top, then drop down
+	var up := sin(minf(t * 1.6, 1.0) * PI * 0.5)
+	var down := smoothstep(0.62, 1.0, t)
+	pos.y = lerpf(lerpf(_vault_from.y, _vault_peak, up), _vault_to.y, down)
+	global_position = pos
+	velocity = (_vault_to - _vault_from) / VAULT_TIME
+	velocity.y = 0.0
+	if t >= 1.0:
+		vaulting = false
+		collision_mask = 1
+		velocity *= 0.6
 
 
 ## Footstep sounds that match the pace; sprinting is loud, crouch-walking nearly silent (like PUBG).
@@ -283,7 +382,7 @@ func _footsteps(delta: float) -> void:
 	if sprinting:
 		hear = Sfx.STEP_RANGE_SPRINT
 		vol = 1.0
-	elif crouching:
+	elif crouching or prone:
 		hear = Sfx.STEP_RANGE_CROUCH
 		vol = -16.0
 	elif speed < 3.0:
@@ -307,6 +406,9 @@ func direction_factor(wish: Vector3) -> float:
 
 func _update_stance(delta: float) -> void:
 	_stance = move_toward(_stance, 1.0 if crouching else 0.0, delta * 6.0)
+	_prone_blend = move_toward(_prone_blend, 1.0 if prone else 0.0, delta * 3.0)
+	if prone:
+		lean_target = 0.0
 	lean = move_toward(lean, clampf(lean_target, -1.0, 1.0), delta * 6.0)
 	var h := current_height()
 	_capsule.height = h
@@ -322,8 +424,8 @@ func _process(delta: float) -> void:
 	if visible:
 		var local_vel := _visual.global_basis.inverse() * velocity
 		var reload_progress := 1.0 - reload_left / float(weapon("reload")) if reloading else -1.0
-		_model.animate(delta, local_vel, is_on_floor() or not alive, _stance, sprinting, aim_pitch,
-			reload_progress, not alive)
+		_model.animate(delta, local_vel, (is_on_floor() and not vaulting) or not alive, _stance, sprinting,
+			aim_pitch, reload_progress, not alive, _prone_blend)
 	if _tracer_left > 0.0:
 		_tracer_left -= delta
 		if _tracer_left <= 0.0:
@@ -394,6 +496,7 @@ func current_spread_deg() -> float:
 	spread += extra_spread_deg + float(weapon("move")) * clampf(horizontal_speed / move_speed, 0.0, 1.0)
 	if crouching:
 		spread *= 0.7
+	spread *= lerpf(1.0, 0.45, _prone_blend)
 	if not is_on_floor():
 		spread += 3.0
 	return spread
@@ -456,6 +559,7 @@ func _kick_recoil() -> void:
 	var up: float = weapon("recoil_up") * (1.0 + float(weapon("recoil_ramp")) * minf(_burst, 20))
 	if crouching:
 		up *= 0.7
+	up *= lerpf(1.0, 0.5, _prone_blend)
 	if aiming:
 		up *= 0.85
 	var kick := deg_to_rad(up)
@@ -535,10 +639,14 @@ func respawn(pos: Vector3, yaw: float) -> void:
 	collision_layer = 2
 	last_attacker = null
 	crouching = false
+	prone = false
+	vaulting = false
+	collision_mask = 1
 	sprinting = false
 	lean_target = 0.0
 	lean = 0.0
 	_stance = 0.0
+	_prone_blend = 0.0
 	_update_stance(0.0)
 	_visual.rotation.y = 0.0
 	_model.reset()

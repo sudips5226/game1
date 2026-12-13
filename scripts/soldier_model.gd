@@ -104,7 +104,7 @@ func reset() -> void:
 	_death = 0.0
 	_kick = 0.0
 	rotation.x = 0.0
-	position.y = 0.0
+	position = Vector3.ZERO
 
 
 func kick() -> void:
@@ -114,7 +114,7 @@ func kick() -> void:
 ## Called every frame by the soldier.
 ## local_vel: velocity in this model's frame. crouch: 0..1. reload: -1 when not reloading, else 0..1.
 func animate(delta: float, local_vel: Vector3, on_floor: bool, crouch: float, sprinting: bool,
-		aim_pitch: float, reload: float, dead: bool) -> void:
+		aim_pitch: float, reload: float, dead: bool, prone := 0.0) -> void:
 	_time += delta
 	if dead:
 		_death = minf(1.0, _death + delta * 3.0)
@@ -176,6 +176,16 @@ func animate(delta: float, local_vel: Vector3, on_floor: bool, crouch: float, sp
 	right.elbow.rotation = Vector3(0.95, 0, 0)
 	left.shoulder.rotation = Vector3(1.35 + lower, 0, 0.45)
 	left.elbow.rotation = Vector3(0.35 + (sin(reload * PI) * 0.9 if reload >= 0.0 else 0.0), 0, 0)
+
+	# prone: lie on the belly with the hips over the feet position, head up, rifle forward
+	rotation.x = -1.42 * prone
+	position = Vector3(0, 0.2 * prone, 0.9 * prone)
+	if prone > 0.01:
+		head.rotation.x += 1.1 * prone
+		spine.rotation.x += 0.25 * prone
+		for leg in legs:
+			leg.thigh.rotation.x *= 1.0 - 0.7 * prone
+			leg.shin.rotation.x *= 1.0 - 0.7 * prone
 
 
 func _joint(parent: Node3D, pos: Vector3) -> Node3D:

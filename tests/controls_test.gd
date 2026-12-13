@@ -157,6 +157,35 @@ func _physics_process(_delta: float) -> bool:
 		check(not player.aiming and player.weapon_id() == "shotgun", "SWAP switches to the shotgun")
 		check(player.mag_size() == 5, "shotgun holds 5 shells")
 	if frame == 500:
+		# vault: stand in front of the low wall by the blue spawn, facing it, and jump
+		player.global_position = Vector3(0, 0.05, -12.45)
+		player.velocity = Vector3.ZERO
+		player.aim_yaw = PI
+		player.aim_pitch = 0.0
+	if frame == 505:
+		tap("jump")
+	if frame == 510:
+		check(player.vaulting, "JUMP at waist-high cover starts a vault")
+	if frame == 545:
+		var p := player.global_position
+		check(not player.vaulting and p.z > -11.0 and p.y < 0.3, "vault lands on the far side (z %.2f, y %.2f)" % [p.z, p.y])
+		tap("prone")
+	if frame == 600:
+		check(player.prone and player.eye_height() < 0.7, "PRONE lies down (eyes at %.2f m)" % player.eye_height())
+		check(player.current_spread_deg() < float(player.weapon("hip")) * 0.6,
+			"prone steadies the aim (%.2f degrees vs %.2f standing)" % [player.current_spread_deg(), float(player.weapon("hip"))])
+		tap("prone")
+		yaw_before_move = player.aim_yaw
+		var e := button_pos("eye")
+		touch(6, e, true)
+		drag(6, e + Vector2(-120, 0), Vector2(-120, 0))
+	if frame == 610:
+		check(absf(player.aim_yaw - yaw_before_move) < 0.001 and absf(ctrl.free_look.x) > 0.3,
+			"EYE turns only the camera (camera %.0f degrees, soldier unchanged)" % rad_to_deg(ctrl.free_look.x))
+		touch(6, button_pos("eye") + Vector2(-120, 0), false)
+	if frame == 650:
+		check(absf(ctrl.free_look.x) < 0.05, "letting go of EYE swings the camera back")
+	if frame == 660:
 		GameSettings.layout.clear()
 		if failures.is_empty():
 			print("PASS")

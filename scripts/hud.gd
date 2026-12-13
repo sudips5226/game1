@@ -507,6 +507,10 @@ func _button_active(id: String) -> bool:
 			return player.reloading
 		"scope":
 			return player.aiming
+		"prone":
+			return player.prone
+		"eye":
+			return controller.free_looking
 	return false
 
 
