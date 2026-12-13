@@ -77,6 +77,9 @@ scripts/
   main.gd                  sets up a match: lights, map, 8 soldiers, camera, HUD
   arena.gd                 the warehouse layout (mirrored so both teams get the same map), cover spots, navigation
   soldier.gd               one soldier: movement, health, rifle
+  soldier_model.gd         low-poly soldier built from boxes, animated in code (walk, run, crouch, jump, reload, fall)
+  controls_layout.gd       default touch button positions (PUBG-style) and custom layouts
+  game_settings.gd         saved settings
   player_controller.gd     touch and keyboard controls, camera, aim assist, auto-fire
   bot_brain.gd             bot AI: roam, fight, take cover when hurt, chase, per-style behaviour
   bot_profiles.gd          skill ladders per difficulty and the four play styles

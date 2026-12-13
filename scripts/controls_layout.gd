@@ -8,15 +8,19 @@ extends RefCounted
 
 const BASE := Vector2(1280, 720)
 
+## Default layout: PUBG-style, as set up by the first play-tester. Fire sits top-left for the
+## left thumb (or index finger), so the right thumb stays free to aim anywhere on the right.
+## Both fire buttons start in the same spot; either can be moved apart in the layout editor.
+## (fire_left is listed first so it wins when they overlap: it shoots without turning the view.)
 const DEFAULTS := {
-	"fire": {"pos": Vector2(1110, 530), "r": 74.0, "label": "FIRE"},
-	"fire_left": {"pos": Vector2(150, 330), "r": 44.0, "label": "FIRE"},
-	"reload": {"pos": Vector2(950, 625), "r": 46.0, "label": "R"},
-	"auto": {"pos": Vector2(950, 470), "r": 40.0, "label": "AUTO"},
-	"jump": {"pos": Vector2(1210, 395), "r": 40.0, "label": "JUMP"},
-	"crouch": {"pos": Vector2(1215, 655), "r": 40.0, "label": "CROUCH"},
-	"lean_left": {"pos": Vector2(965, 330), "r": 36.0, "label": "PEEK L"},
-	"lean_right": {"pos": Vector2(1065, 330), "r": 36.0, "label": "PEEK R"},
+	"fire_left": {"pos": Vector2(342, 143), "r": 74.0, "label": "FIRE"},
+	"fire": {"pos": Vector2(342, 143), "r": 74.0, "label": "FIRE"},
+	"reload": {"pos": Vector2(815, 658), "r": 46.0, "label": "R"},
+	"auto": {"pos": Vector2(1209, 64), "r": 40.0, "label": "AUTO"},
+	"jump": {"pos": Vector2(855, 444), "r": 40.0, "label": "JUMP"},
+	"crouch": {"pos": Vector2(936, 170), "r": 40.0, "label": "CROUCH"},
+	"lean_left": {"pos": Vector2(991, 349), "r": 36.0, "label": "PEEK L"},
+	"lean_right": {"pos": Vector2(1114, 336), "r": 36.0, "label": "PEEK R"},
 }
 
 const MIN_SCALE := 0.6

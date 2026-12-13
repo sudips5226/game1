@@ -61,8 +61,8 @@ func setup(p_soldier: Soldier, p_match: Match) -> void:
 	pivot.position = Vector3(0, Soldier.EYE_HEIGHT, 0)
 	soldier.add_child(pivot)
 	spring = SpringArm3D.new()
-	spring.position = Vector3(0.75, 0.25, 0)
-	spring.spring_length = 3.1
+	spring.position = Vector3(0.8, 0.35, 0)
+	spring.spring_length = 3.6
 	spring.collision_mask = 1
 	var sphere := SphereShape3D.new()
 	sphere.radius = 0.2
@@ -298,8 +298,8 @@ static func gyro_turn_rates(rate: Vector3, gravity: Vector3) -> Vector2:
 
 ## Camera follows crouching (lower) and peeking (slides to that side).
 func _update_camera_offset() -> void:
-	pivot.position = Vector3(soldier.lean * Soldier.LEAN_SHIFT, soldier.eye_height(), 0)
-	spring.position.x = 0.75 if soldier.lean >= -0.2 else lerpf(0.75, -0.75, clampf(-soldier.lean, 0.0, 1.0))
+	pivot.position = Vector3(soldier.lean * Soldier.LEAN_SHIFT, soldier.eye_height() + 0.1, 0)
+	spring.position.x = 0.8 if soldier.lean >= -0.2 else lerpf(0.8, -0.8, clampf(-soldier.lean, 0.0, 1.0))
 
 
 ## Ray from the camera through the crosshair: where the bullets should go.

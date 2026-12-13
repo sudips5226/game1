@@ -16,8 +16,8 @@ const CHEST_HEIGHT := 1.15
 const HEAD_HIT_Y := 1.42        # a hit above this height (from the feet) is a headshot, when standing
 const RADIUS := 0.4
 const HEIGHT := 1.8
-const CROUCH_HEIGHT := 1.25
-const CROUCH_EYE := 1.0
+const CROUCH_HEIGHT := 1.35
+const CROUCH_EYE := 1.12
 const CROUCH_SPEED := 0.5       # fraction of normal speed
 const SPRINT_SPEED := 1.4       # multiple of normal speed
 const JUMP_VELOCITY := 6.3      # about a 1 m jump
@@ -70,8 +70,9 @@ var protected_until := 0.0
 var last_attacker: Soldier = null
 var last_hurt_time := -100.0
 
-var _body_mesh: MeshInstance3D
-var _visual: Node3D             # everything that tilts and squashes with lean / crouch
+var _visual: Node3D             # turns to face movement and tilts when peeking
+var _model: SoldierModel        # the animated body inside _visual
+var _dead_time := 0.0
 var _shape: CollisionShape3D
 var _capsule: CapsuleShape3D
 var _tracer: MeshInstance3D
@@ -93,6 +94,8 @@ func setup(p_team: int, p_name: String) -> void:
 	add_child(_shape)
 	_visual = Node3D.new()
 	add_child(_visual)
+	_model = SoldierModel.new()
+	_visual.add_child(_model)
 	_build_visuals()
 	# not in the match until the first spawn
 	alive = false
@@ -101,59 +104,8 @@ func setup(p_team: int, p_name: String) -> void:
 
 
 func _build_visuals() -> void:
-	var color: Color = TEAM_COLORS[team]
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	var dark := StandardMaterial3D.new()
-	dark.albedo_color = Color(0.12, 0.12, 0.13)
-
-	var body := CapsuleMesh.new()
-	body.radius = RADIUS
-	body.height = 1.4
-	body.material = mat
-	_body_mesh = MeshInstance3D.new()
-	_body_mesh.mesh = body
-	_body_mesh.position.y = 0.7
-	_visual.add_child(_body_mesh)
-
-	var head := SphereMesh.new()
-	head.radius = 0.2
-	head.height = 0.4
-	head.material = mat
-	var head_mi := MeshInstance3D.new()
-	head_mi.mesh = head
-	head_mi.position.y = 1.6
-	_visual.add_child(head_mi)
-
-	var visor := BoxMesh.new()
-	visor.size = Vector3(0.3, 0.08, 0.1)
-	visor.material = dark
-	var visor_mi := MeshInstance3D.new()
-	visor_mi.mesh = visor
-	visor_mi.position = Vector3(0, 1.63, -0.17)
-	_visual.add_child(visor_mi)
-
-	var gun := BoxMesh.new()
-	gun.size = Vector3(0.08, 0.1, 0.7)
-	gun.material = dark
-	var gun_mi := MeshInstance3D.new()
-	gun_mi.mesh = gun
-	gun_mi.position = Vector3(0.22, 1.25, -0.4)
-	_visual.add_child(gun_mi)
-
-	var flash_mesh := SphereMesh.new()
-	flash_mesh.radius = 0.09
-	flash_mesh.height = 0.18
-	var flash_mat := StandardMaterial3D.new()
-	flash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	flash_mat.albedo_color = Color(1.0, 0.85, 0.4)
-	flash_mesh.material = flash_mat
-	_flash = MeshInstance3D.new()
-	_flash.mesh = flash_mesh
-	_flash.position = Vector3(0.22, 1.25, -0.8)
-	_flash.visible = false
-	_flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_visual.add_child(_flash)
+	_model.build(TEAM_COLORS[team])
+	_flash = _model.flash
 
 	var tracer_mesh := BoxMesh.new()
 	tracer_mesh.size = Vector3(0.025, 0.025, 1.0)
@@ -191,7 +143,7 @@ func chest_position() -> Vector3:
 
 
 func muzzle_position() -> Vector3:
-	return _visual.global_transform * Vector3(0.22, 1.25, -0.8)
+	return _model.muzzle.global_position
 
 
 func jump() -> void:
@@ -270,11 +222,19 @@ func _update_stance(delta: float) -> void:
 	var h := current_height()
 	_capsule.height = h
 	_shape.position = Vector3(lean * LEAN_SHIFT * 0.5, h / 2, 0)
-	_visual.scale = Vector3(1, h / HEIGHT, 1)
 	_visual.rotation.z = -lean * LEAN_ANGLE
 
 
 func _process(delta: float) -> void:
+	if not alive:
+		_dead_time += delta
+		if _dead_time > 2.3:
+			visible = false   # body disappears before the respawn
+	if visible:
+		var local_vel := _visual.global_basis.inverse() * velocity
+		var reload_progress := 1.0 - reload_left / RELOAD_TIME if reloading else -1.0
+		_model.animate(delta, local_vel, is_on_floor() or not alive, _stance, sprinting, aim_pitch,
+			reload_progress, not alive)
 	if _tracer_left > 0.0:
 		_tracer_left -= delta
 		if _tracer_left <= 0.0:
@@ -310,6 +270,7 @@ func _fire() -> void:
 	ammo -= 1
 	cooldown = FIRE_INTERVAL
 	_last_shot_time = GameClock.now
+	_model.kick()
 	protected_until = 0.0  # shooting ends spawn protection
 
 	var from := eye_position()
@@ -388,7 +349,7 @@ func _die(killer: Soldier, headshot: bool) -> void:
 	trigger_held = false
 	wish_dir = Vector3.ZERO
 	velocity = Vector3.ZERO
-	visible = false
+	_dead_time = 0.0
 	collision_layer = 0
 	died.emit(self, killer, headshot)
 
@@ -415,4 +376,5 @@ func respawn(pos: Vector3, yaw: float) -> void:
 	_body_turn = 0.0
 	_update_stance(0.0)
 	_visual.rotation.y = 0.0
+	_model.reset()
 	protected_until = _now() + SPAWN_PROTECTION
