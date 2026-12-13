@@ -11,12 +11,14 @@ extends Node
 ##   push the move stick up past its ring - sprint; let go while it's up there to lock sprint on
 ##                 (PUBG auto-sprint), touch the stick again to stop. Shooting stops a sprint.
 ##   JUMP / CROUCH, PEEK L / PEEK R (tap to lean out around cover, tap again to stand straight)
+##   SCOPE       - tap to aim down sights (zoom, tighter shots, slower moving), tap again to stop
+##   SWAP        - switch between rifle and shotgun
 ##   R button    - reload
 ##   gyro        - tilt / turn the phone to aim (on by default, adjustable in settings)
 ##
 ## Keyboard: WASD to move, mouse to look (click to grab the mouse, Esc to release),
 ## left click to shoot, R to reload, Space jump, C crouch,
-## Q / E peek left / right, Shift sprint.
+## Q / E peek left / right, Shift sprint, right click scope, 1 / 2 or X switch weapon.
 
 signal hit_confirmed(killed: bool, headshot: bool)
 signal hurt(amount: float, from_dir: Vector3)
@@ -104,7 +106,7 @@ func _input(event: InputEvent) -> void:
 		_handle_mouse_button(event)
 	elif event is InputEventMouseMotion and not touch_mode:
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-			_look(event.relative * MOUSE_LOOK_SENS)
+			_look(event.relative * MOUSE_LOOK_SENS * _zoom_factor())
 	elif event is InputEventKey and event.pressed and not event.echo:
 		touch_mode = false
 		match event.physical_keycode:
@@ -114,6 +116,12 @@ func _input(event: InputEvent) -> void:
 				_press_button("jump")
 			KEY_C, KEY_CTRL:
 				_press_button("crouch")
+			KEY_X:
+				_press_button("swap")
+			KEY_1:
+				soldier.switch_weapon(0)
+			KEY_2:
+				soldier.switch_weapon(1)
 			KEY_Q:
 				_press_button("lean_left")
 			KEY_E:
@@ -148,6 +156,13 @@ func _press_button(id: String) -> void:
 			soldier.lean_target = 0.0 if soldier.lean_target < 0.0 else -1.0
 		"lean_right":
 			soldier.lean_target = 0.0 if soldier.lean_target > 0.0 else 1.0
+		"scope":
+			soldier.aiming = not soldier.aiming
+			if soldier.aiming:
+				sprint_locked = false
+		"swap":
+			soldier.switch_weapon()
+			soldier.aiming = false
 
 
 func _handle_touch(e: InputEventScreenTouch) -> void:
@@ -175,7 +190,7 @@ func _handle_drag(e: InputEventScreenDrag) -> void:
 	var t: Dictionary = touches[e.index]
 	t.pos = e.position
 	if t.role == "look" or t.role == "fire":
-		_look(e.relative * TOUCH_LOOK_SENS * GameSettings.look_speed)
+		_look(e.relative * TOUCH_LOOK_SENS * GameSettings.look_speed * _zoom_factor())
 	elif t.role == "move":
 		# drag the stick's base along if the thumb goes far past the edge,
 		# except upwards, where pushing past the ring means "sprint"
@@ -200,6 +215,9 @@ func _refresh_touch_state() -> void:
 
 
 func _handle_mouse_button(e: InputEventMouseButton) -> void:
+	if e.button_index == MOUSE_BUTTON_RIGHT:
+		soldier.aiming = e.pressed
+		return
 	if e.button_index == MOUSE_BUTTON_LEFT:
 		if e.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -263,6 +281,7 @@ func _physics_process(delta: float) -> void:
 	if want_sprint and not soldier.trigger_held:
 		soldier.sprinting = true
 		soldier.crouching = false
+		soldier.aiming = false
 	elif not want_sprint:
 		soldier.sprinting = false
 
@@ -317,14 +336,25 @@ static func gyro_turn_rates(rate: Vector3, gravity: Vector3) -> Vector2:
 	return Vector2(rate.dot(up), rate.dot(pitch_axis))
 
 
+var _ads_blend := 0.0   # 0 normal camera .. 1 scoped in
+
+
+## Turning slows down while zoomed in, so aim feels the same on screen.
+func _zoom_factor() -> float:
+	return lerpf(1.0, float(soldier.weapon("zoom")), _ads_blend)
+
+
 ## Camera framing from the tuning settings; follows crouching (lower) and peeking (slides to that side).
+## Scoping in pulls the camera close over the shoulder and zooms in.
 func _update_camera_offset() -> void:
-	var side := GameSettings.tune("cam_side")
+	var dt := get_physics_process_delta_time()
+	_ads_blend = move_toward(_ads_blend, 1.0 if soldier.aiming and soldier.alive else 0.0, dt / 0.15)
+	var side := lerpf(GameSettings.tune("cam_side"), 0.42, _ads_blend)
 	pivot.position = Vector3(soldier.lean * Soldier.LEAN_SHIFT, soldier.eye_height(), 0)
 	spring.position.x = side if soldier.lean >= -0.2 else lerpf(side, -side, clampf(-soldier.lean, 0.0, 1.0))
-	spring.position.y = GameSettings.tune("cam_height")
-	spring.spring_length = GameSettings.tune("cam_distance")
-	camera.fov = GameSettings.tune("fov")
+	spring.position.y = lerpf(GameSettings.tune("cam_height"), 0.12, _ads_blend)
+	spring.spring_length = lerpf(GameSettings.tune("cam_distance"), 1.0, _ads_blend)
+	camera.fov = GameSettings.tune("fov") * _zoom_factor()
 	soldier.move_speed = GameSettings.tune("run_speed")
 	soldier.accel_time = GameSettings.tune("accel_time")
 	soldier.stop_time = GameSettings.tune("stop_time")

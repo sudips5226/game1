@@ -1,6 +1,6 @@
 class_name Soldier
 extends CharacterBody3D
-## One soldier: body, health and rifle. It does nothing on its own:
+## One soldier: body, health and two weapons (rifle + shotgun). It does nothing on its own:
 ## a PlayerController (touch / keyboard) or a BotBrain (AI) drives it by setting
 ## wish_dir, aim_yaw, aim_pitch and trigger_held, plus crouching, sprinting, lean_target and jump().
 
@@ -8,6 +8,7 @@ signal died(victim: Soldier, killer: Soldier, headshot: bool)
 signal damaged(amount: float, attacker: Soldier)
 signal hit_landed(victim: Soldier, killed: bool, headshot: bool)
 signal shot_fired(soldier: Soldier)
+signal weapon_switched(soldier: Soldier)
 
 const TEAM_COLORS := [Color(0.20, 0.50, 0.95), Color(0.95, 0.50, 0.15)]
 const MAX_HEALTH := 100.0
@@ -28,15 +29,7 @@ const STRAFE_SPEED := 0.85      # moving sideways is a bit slower than forwards,
 const BACK_SPEED := 0.7         # and moving backwards slower still
 const SPAWN_PROTECTION := 1.5
 
-# Rifle
-const MAG_SIZE := 30
-const FIRE_INTERVAL := 0.1
-const RELOAD_TIME := 1.8
-const BODY_DAMAGE := 20.0
-const HEAD_MULTIPLIER := 2.0
-const RANGE := 80.0
-const BASE_SPREAD_DEG := 0.6
-const MOVING_SPREAD_DEG := 1.6
+const RANGE := 90.0             # longest any bullet travels (see Weapons for each gun)
 
 var team := 0
 var display_name := "Soldier"
@@ -64,7 +57,13 @@ var _stance := 0.0              # 0 standing .. 1 crouched, smoothed
 var _last_shot_time := -100.0
 var _jump_requested := false
 
-var ammo := MAG_SIZE
+var slot := 0                   # index into Weapons.SLOTS
+var ammo_in := [30, 5]          # rounds loaded in each slot
+var ammo := 30                  # rounds in the current weapon (kept in sync with ammo_in)
+var aiming := false             # scoped in (aim down sights)
+var switching_left := 0.0
+var _burst := 0
+var _recoil_debt := 0.0         # how far recoil has kicked the aim up, to settle back later
 var reloading := false
 var reload_left := 0.0
 var cooldown := 0.0
@@ -152,6 +151,41 @@ func jump() -> void:
 	_jump_requested = true
 
 
+func weapon_id() -> String:
+	return Weapons.SLOTS[slot]
+
+
+func weapon(key: String):
+	return Weapons.stat(weapon_id(), key)
+
+
+func mag_size() -> int:
+	return weapon("mag")
+
+
+## Pick a weapon straight away, with no switching delay (used when spawning).
+func set_slot_instant(i: int) -> void:
+	ammo_in[slot] = ammo
+	slot = i
+	ammo = ammo_in[slot]
+	switching_left = 0.0
+
+
+func switch_weapon(to_slot := -1) -> void:
+	if not alive:
+		return
+	var next := (slot + 1) % Weapons.SLOTS.size() if to_slot < 0 else to_slot
+	if next == slot:
+		return
+	ammo_in[slot] = ammo
+	slot = next
+	ammo = ammo_in[slot]
+	reloading = false
+	switching_left = Weapons.SWITCH_TIME
+	_burst = 0
+	weapon_switched.emit(self)
+
+
 func aim_direction() -> Vector3:
 	return Vector3(0, 0, -1).rotated(Vector3.RIGHT, aim_pitch).rotated(Vector3.UP, aim_yaw)
 
@@ -183,6 +217,9 @@ func _physics_process(delta: float) -> void:
 			sprinting = false
 	if absf(lean) > 0.3:
 		speed *= 0.75
+	if aiming:
+		speed *= Weapons.ADS_MOVE_SPEED
+		sprinting = false
 	var wish := wish_dir.limit_length(1.0)
 	var target := Vector2(wish.x, wish.z) * speed * direction_factor(wish)
 	var current := Vector2(velocity.x, velocity.z)
@@ -235,7 +272,7 @@ func _process(delta: float) -> void:
 			visible = false   # body disappears before the respawn
 	if visible:
 		var local_vel := _visual.global_basis.inverse() * velocity
-		var reload_progress := 1.0 - reload_left / RELOAD_TIME if reloading else -1.0
+		var reload_progress := 1.0 - reload_left / float(weapon("reload")) if reloading else -1.0
 		_model.animate(delta, local_vel, is_on_floor() or not alive, _stance, sprinting, aim_pitch,
 			reload_progress, not alive)
 	if _tracer_left > 0.0:
@@ -247,11 +284,16 @@ func _process(delta: float) -> void:
 
 func _update_weapon(delta: float) -> void:
 	cooldown = maxf(0.0, cooldown - delta)
+	_settle_recoil(delta)
+	if switching_left > 0.0:
+		switching_left -= delta
+		return
 	if reloading:
 		reload_left -= delta
 		if reload_left <= 0.0:
 			reloading = false
-			ammo = MAG_SIZE
+			ammo = mag_size()
+			ammo_in[slot] = ammo
 		return
 	if trigger_held:
 		sprinting = false   # shooting stops a sprint
@@ -263,47 +305,90 @@ func _update_weapon(delta: float) -> void:
 
 
 func start_reload() -> void:
-	if reloading or ammo == MAG_SIZE or not alive:
+	if reloading or ammo >= mag_size() or not alive or switching_left > 0.0:
 		return
 	reloading = true
-	reload_left = RELOAD_TIME
+	reload_left = weapon("reload")
+
+
+## After a spray, part of the recoil kick settles back down on its own (like PUBG).
+func _settle_recoil(delta: float) -> void:
+	if GameClock.now - _last_shot_time < 0.12 or _recoil_debt <= 0.0:
+		return
+	var step := minf(_recoil_debt, delta * 4.0 * maxf(_recoil_debt, 0.02))
+	aim_pitch -= step * Weapons.RECOIL_RECOVERY
+	_recoil_debt -= step
+
+
+func current_spread_deg() -> float:
+	var horizontal_speed := Vector2(velocity.x, velocity.z).length()
+	var spread: float = weapon("ads") if aiming else weapon("hip")
+	spread += extra_spread_deg + float(weapon("move")) * clampf(horizontal_speed / move_speed, 0.0, 1.0)
+	if crouching:
+		spread *= 0.7
+	if not is_on_floor():
+		spread += 3.0
+	return spread
 
 
 func _fire() -> void:
 	ammo -= 1
-	cooldown = FIRE_INTERVAL
+	ammo_in[slot] = ammo
+	cooldown = weapon("interval")
+	if GameClock.now - _last_shot_time > 0.3:
+		_burst = 0
+	_burst += 1
 	_last_shot_time = GameClock.now
 	_model.kick()
 	protected_until = 0.0  # shooting ends spawn protection
 
 	var from := eye_position()
-	var dir: Vector3
+	var aim_dir: Vector3
 	if aim_target_override is Vector3:
-		dir = (aim_target_override - from).normalized()
+		aim_dir = (aim_target_override - from).normalized()
 	else:
-		dir = aim_direction()
-	var horizontal_speed := Vector2(velocity.x, velocity.z).length()
-	var spread := BASE_SPREAD_DEG + extra_spread_deg + MOVING_SPREAD_DEG * clampf(horizontal_speed / move_speed, 0.0, 1.0)
-	if crouching:
-		spread *= 0.65
-	if not is_on_floor():
-		spread += 3.0
-	dir = _apply_spread(dir, deg_to_rad(spread))
-
-	var to := from + dir * RANGE
-	var query := PhysicsRayQueryParameters3D.create(from, to, 1 | 2, [get_rid()])
-	var hit := get_world_3d().direct_space_state.intersect_ray(query)
-	var end := to
-	if not hit.is_empty():
-		end = hit.position
-		var victim = hit.collider
-		if victim is Soldier and victim.alive and victim.team != team:
-			var headshot: bool = (hit.position.y - victim.global_position.y) >= victim.head_hit_height()
-			var dmg := BODY_DAMAGE * (HEAD_MULTIPLIER if headshot else 1.0)
-			var killed: bool = victim.take_damage(dmg, self, headshot)
-			hit_landed.emit(victim, killed, headshot)
+		aim_dir = aim_direction()
+	var spread := deg_to_rad(current_spread_deg())
+	var id := weapon_id()
+	var end := from + aim_dir * float(weapon("range"))
+	# shotguns fire several pellets; each one can hit, damage adds up per victim
+	var hits := {}     # Soldier -> [damage, headshot]
+	for p in int(weapon("pellets")):
+		var dir := _apply_spread(aim_dir, spread)
+		var to := from + dir * float(weapon("range"))
+		var query := PhysicsRayQueryParameters3D.create(from, to, 1 | 2, [get_rid()])
+		var hit := get_world_3d().direct_space_state.intersect_ray(query)
+		var pellet_end := to
+		if not hit.is_empty():
+			pellet_end = hit.position
+			var victim = hit.collider
+			if victim is Soldier and victim.alive and victim.team != team:
+				var headshot: bool = (hit.position.y - victim.global_position.y) >= victim.head_hit_height()
+				var dmg := Weapons.damage_at(id, from.distance_to(hit.position)) * (float(weapon("head")) if headshot else 1.0)
+				var prev: Array = hits.get(victim, [0.0, false])
+				hits[victim] = [prev[0] + dmg, prev[1] or headshot]
+		if p == 0:
+			end = pellet_end
+	for victim in hits:
+		var killed: bool = victim.take_damage(hits[victim][0], self, hits[victim][1])
+		hit_landed.emit(victim, killed, hits[victim][1])
+	_kick_recoil()
 	_show_tracer(muzzle_position(), end)
 	shot_fired.emit(self)
+
+
+## Each shot kicks the aim up (and a little sideways); long sprays climb harder.
+## The player has to pull down to stay on target, like PUBG.
+func _kick_recoil() -> void:
+	var up: float = weapon("recoil_up") * (1.0 + float(weapon("recoil_ramp")) * minf(_burst, 20))
+	if crouching:
+		up *= 0.7
+	if aiming:
+		up *= 0.85
+	var kick := deg_to_rad(up)
+	aim_pitch = minf(aim_pitch + kick, deg_to_rad(80.0))
+	aim_yaw += deg_to_rad(randf_range(-1.0, 1.0) * float(weapon("recoil_side")))
+	_recoil_debt += kick
 
 
 func _apply_spread(dir: Vector3, max_angle: float) -> Vector3:
@@ -364,7 +449,12 @@ func respawn(pos: Vector3, yaw: float) -> void:
 	rotation.y = yaw
 	velocity = Vector3.ZERO
 	health = MAX_HEALTH
-	ammo = MAG_SIZE
+	slot = 0
+	ammo_in = [int(Weapons.stat(Weapons.SLOTS[0], "mag")), int(Weapons.stat(Weapons.SLOTS[1], "mag"))]
+	ammo = ammo_in[0]
+	aiming = false
+	switching_left = 0.0
+	_recoil_debt = 0.0
 	reloading = false
 	cooldown = 0.0
 	alive = true

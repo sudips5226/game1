@@ -45,6 +45,7 @@ var burst_left := 0.0
 var pause_left := 0.0
 var hold_left := 0.0
 var crouch_in_fight := false      # some bots crouch while shooting, like real players
+var preferred_slot := 0           # 0 rifle, 1 shotgun
 var flank_point = null           # side point a flanker visits before the real target
 
 # Set by the play style
@@ -73,8 +74,16 @@ func setup(p_soldier: Soldier, p_match: Node, p_arena: Arena) -> void:
 func apply_profile(profile: Dictionary) -> void:
 	skill = profile.skill
 	style = profile.style
+	# close-range styles often carry the shotgun
+	var shotgun_chance := 0.0
+	match style:
+		BotProfiles.Style.RUSHER:
+			shotgun_chance = 0.7
+		BotProfiles.Style.FLANKER:
+			shotgun_chance = 0.4
+	preferred_slot = 1 if randf() < shotgun_chance else 0
 	# beginners spray wide, sharp bots are tight
-	soldier.extra_spread_deg = lerpf(5.0, 1.6, BotProfiles.skill_fraction(skill))
+	soldier.extra_spread_deg = lerpf(6.0, 2.4, BotProfiles.skill_fraction(skill))
 	match style:
 		BotProfiles.Style.RUSHER:
 			soldier.move_speed = 5.0
@@ -98,11 +107,29 @@ func apply_profile(profile: Dictionary) -> void:
 			push_distance = 26.0
 			back_off_distance = 11.0
 			chase_range = 25.0
+	_style_push = push_distance
+	_style_back = back_off_distance
+
+
+var _style_push := 22.0
+var _style_back := 5.0
+
+
+## Shotgun bots get in close; rifle bots keep their style's distances.
+func _apply_weapon_ranges() -> void:
+	if soldier.weapon_id() == "shotgun":
+		push_distance = minf(_style_push, 7.0)
+		back_off_distance = 2.0
+	else:
+		push_distance = _style_push
+		back_off_distance = _style_back
 
 
 func on_respawn() -> void:
 	state = State.ROAM
 	crouch_in_fight = false
+	soldier.set_slot_instant(preferred_slot)
+	_apply_weapon_ranges()
 	target = null
 	target_visible = false
 	last_known_time = -100.0
@@ -142,6 +169,9 @@ func _physics_process(delta: float) -> void:
 		think_left = THINK_INTERVAL
 		_think()
 
+	# scope in for rifle fights at range
+	soldier.aiming = state == State.ENGAGE and target != null and soldier.weapon_id() == "rifle" \
+		and target.global_position.distance_to(soldier.global_position) > 12.0
 	# stance: crouch only while fighting at range, sprint only when moving between spots
 	soldier.crouching = state == State.ENGAGE and crouch_in_fight and target != null \
 		and target.global_position.distance_to(soldier.global_position) > 7.0
@@ -325,7 +355,7 @@ func _do_cover(delta: float) -> void:
 		_face_movement(delta)
 		return
 	soldier.wish_dir = Vector3.ZERO
-	if soldier.ammo < Soldier.MAG_SIZE:
+	if soldier.ammo < soldier.mag_size():
 		soldier.start_reload()
 	if target:
 		_turn_towards(target.eye_position(), delta)
@@ -359,7 +389,7 @@ func _do_chase(delta: float) -> void:
 		return
 	_follow_path(0.9)
 	_face_movement(delta)
-	if soldier.ammo < 12 and not soldier.reloading:
+	if soldier.ammo < soldier.mag_size() * 0.4 and not soldier.reloading:
 		soldier.start_reload()
 
 
@@ -381,7 +411,7 @@ func _do_roam(delta: float) -> void:
 			_pick_roam_target()
 	_follow_path(0.85)
 	_face_movement(delta)
-	if soldier.ammo < Soldier.MAG_SIZE and not soldier.reloading:
+	if soldier.ammo < soldier.mag_size() and not soldier.reloading:
 		soldier.start_reload()
 
 

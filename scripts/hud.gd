@@ -329,17 +329,37 @@ func _text(t: String, pos: Vector2, font_size: int, color: Color, align := HORIZ
 
 func _draw_crosshair(c: Vector2) -> void:
 	var color := RED if controller.crosshair_on_enemy else WHITE
-	var gap := 7.0
-	var arm := 10.0
-	for d in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
-		draw_line(c + d * gap, c + d * (gap + arm), SHADOW, 4.0)
-		draw_line(c + d * gap, c + d * (gap + arm), color, 2.0)
-	draw_circle(c, 1.8, color)
+	if player.aiming:
+		# red-dot sight
+		draw_arc(c, 18.0, 0, TAU, 40, Color(0, 0, 0, 0.5), 5.0)
+		draw_arc(c, 18.0, 0, TAU, 40, Color(0.2, 0.2, 0.22, 0.9), 3.0)
+		draw_circle(c, 3.0, Color(1.0, 0.15, 0.1))
+	elif player.weapon_id() == "shotgun":
+		# circle showing the pellet spread
+		var r := _spread_pixels(player.current_spread_deg())
+		draw_arc(c, r, 0, TAU, 48, SHADOW, 4.0)
+		draw_arc(c, r, 0, TAU, 48, color, 2.0)
+		draw_circle(c, 1.8, color)
+	else:
+		# the gap widens with the current spread (moving, jumping, spraying)
+		var gap := clampf(_spread_pixels(player.current_spread_deg()), 6.0, 60.0)
+		var arm := 10.0
+		for d in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
+			draw_line(c + d * gap, c + d * (gap + arm), SHADOW, 4.0)
+			draw_line(c + d * gap, c + d * (gap + arm), color, 2.0)
+		draw_circle(c, 1.8, color)
 	if _hitmarker > 0.0:
 		var hc := RED if _hitmarker_kill else WHITE
 		var s := 14.0 if _hitmarker_kill else 10.0
 		for d in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
 			draw_line(c + d * 6.0, c + d * s, hc, 3.0)
+
+
+## How many pixels a spread angle covers on screen at the current zoom.
+func _spread_pixels(deg: float) -> float:
+	var cam := controller.camera
+	var half_h := get_viewport_rect().size.y / 2
+	return half_h * tan(deg_to_rad(deg)) / tan(deg_to_rad(cam.fov / 2))
 
 
 func _draw_health(size: Vector2) -> void:
@@ -354,11 +374,14 @@ func _draw_health(size: Vector2) -> void:
 
 func _draw_ammo(size: Vector2) -> void:
 	var pos := Vector2(size.x / 2 + 230, size.y - 26)
-	if player.reloading:
+	_text(str(player.weapon("name")), pos + Vector2(0, -30), 15, Color(1, 1, 1, 0.75))
+	if player.switching_left > 0.0:
+		_text("SWITCHING", pos, 22, Color(1.0, 0.8, 0.3))
+	elif player.reloading:
 		_text("RELOADING", pos, 22, Color(1.0, 0.8, 0.3))
 	else:
-		var col := RED if player.ammo <= 5 else WHITE
-		_text("%d / %d" % [player.ammo, Soldier.MAG_SIZE], pos, 26, col)
+		var col := RED if player.ammo <= player.mag_size() / 5 else WHITE
+		_text("%d / %d" % [player.ammo, player.mag_size()], pos, 26, col)
 
 
 func _draw_score(size: Vector2) -> void:
@@ -434,6 +457,8 @@ func _button_active(id: String) -> bool:
 			return player.lean_target > 0.0
 		"reload":
 			return player.reloading
+		"scope":
+			return player.aiming
 	return false
 
 

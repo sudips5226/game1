@@ -20,6 +20,8 @@ const DEFAULTS := {
 	"crouch": {"pos": Vector2(936, 170), "r": 40.0, "label": "CROUCH"},
 	"lean_left": {"pos": Vector2(991, 349), "r": 36.0, "label": "PEEK L"},
 	"lean_right": {"pos": Vector2(1114, 336), "r": 36.0, "label": "PEEK R"},
+	"scope": {"pos": Vector2(1200, 470), "r": 44.0, "label": "SCOPE"},
+	"swap": {"pos": Vector2(470, 668), "r": 38.0, "label": "SWAP"},
 }
 
 const MIN_SCALE := 0.6

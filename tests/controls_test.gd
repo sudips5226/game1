@@ -13,6 +13,7 @@ var ctrl: PlayerController
 var start_pos := Vector3.ZERO
 var start_ammo := 0
 var yaw_before_move := 0.0
+var start_pitch := 0.0
 
 
 func _initialize() -> void:
@@ -64,9 +65,11 @@ func _physics_process(_delta: float) -> bool:
 	if frame == 5:
 		player = main.player
 		ctrl = main.controller
-		for s in main.match_node.soldiers:   # keep the bots out of the way
+		for s in main.match_node.soldiers:   # keep the bots out of the way (and out of aim assist)
 			if s != player:
 				s.set_physics_process(false)
+				s.alive = false
+				s.visible = false
 		for b in main.match_node.brains.values():
 			b.set_physics_process(false)
 	if frame == 10:
@@ -139,6 +142,21 @@ func _physics_process(_delta: float) -> bool:
 		check(absf(player.aim_yaw - yaw_before_move) < 0.001, "moving alone doesn't turn the view")
 		touch(4, Vector2(255, 445), false)
 	if frame == 380:
+		tap("scope")
+	if frame == 400:
+		check(player.aiming and ctrl.camera.fov < 70.0, "SCOPE zooms in (fov %.0f)" % ctrl.camera.fov)
+		start_ammo = player.ammo
+		start_pitch = player.aim_pitch
+		touch(5, button_pos("fire_left"), true)
+	if frame == 430:
+		touch(5, button_pos("fire_left"), false)
+		check(player.aim_pitch > start_pitch + deg_to_rad(1.5), "recoil kicks the aim up (%.1f degrees)" % rad_to_deg(player.aim_pitch - start_pitch))
+		tap("scope")
+		tap("swap")
+	if frame == 480:
+		check(not player.aiming and player.weapon_id() == "shotgun", "SWAP switches to the shotgun")
+		check(player.mag_size() == 5, "shotgun holds 5 shells")
+	if frame == 500:
 		GameSettings.layout.clear()
 		if failures.is_empty():
 			print("PASS")
