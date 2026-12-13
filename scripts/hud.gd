@@ -120,6 +120,7 @@ func _settings_rows() -> Array:
 		["Gyro direction", "Inverted" if GameSettings.gyro_inverted else "Normal", "toggle", "gyro_inv"],
 		["Touch look speed", "%.1f" % GameSettings.look_speed, "number", "look_speed"],
 		["Auto-fire", "On" if controller.auto_fire else "Off", "toggle", "auto"],
+		["Character faces", "Movement" if GameSettings.face_movement else "Camera", "toggle", "face"],
 		["Button layout", "Edit", "action", "edit_layout"],
 	]
 
@@ -130,14 +131,14 @@ func _settings_layout(vs: Vector2) -> Dictionary:
 	var y := vs.y * 0.14
 	var rows: Array = []
 	for i in _settings_rows().size():
-		var ry := y + 24 + i * 60
+		var ry := y + 20 + i * 56
 		rows.append({
 			"label": Vector2(x, ry + 36),
-			"value": Rect2(Vector2(x + w - 250, ry), Vector2(250, 52)),
-			"minus": Rect2(Vector2(x + w - 250, ry), Vector2(64, 52)),
-			"plus": Rect2(Vector2(x + w - 64, ry), Vector2(64, 52)),
+			"value": Rect2(Vector2(x + w - 250, ry), Vector2(250, 48)),
+			"minus": Rect2(Vector2(x + w - 250, ry), Vector2(64, 48)),
+			"plus": Rect2(Vector2(x + w - 64, ry), Vector2(64, 48)),
 		})
-	var bottom := y + 24 + rows.size() * 60 + 14
+	var bottom := y + 20 + rows.size() * 56 + 10
 	return {
 		"rows": rows,
 		"resume": Rect2(Vector2(vs.x / 2 + 10, bottom), Vector2(220, 60)),
@@ -174,6 +175,8 @@ func _settings_input(event: InputEvent) -> void:
 				"auto":
 					controller.auto_fire = not controller.auto_fire
 					GameSettings.auto_fire = controller.auto_fire
+				"face":
+					GameSettings.face_movement = not GameSettings.face_movement
 		elif defs[i][2] == "number":
 			var step := 0.0
 			if r.minus.has_point(pos):
@@ -206,7 +209,7 @@ func _draw_settings(vs: Vector2) -> void:
 			draw_rect(r.value, Color(1, 1, 1, 0.4), false, 2.0)
 			_text(defs[i][1], r.value.get_center() + Vector2(0, 9), 24, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 		elif defs[i][2] == "toggle":
-			var on: bool = defs[i][1] in ["On", "Inverted"]
+			var on: bool = defs[i][1] in ["On", "Inverted", "Movement"]
 			draw_rect(r.value, Color(0.25, 0.75, 0.4, 0.85) if on else Color(1, 1, 1, 0.12))
 			draw_rect(r.value, Color(1, 1, 1, 0.4), false, 2.0)
 			_text(defs[i][1], r.value.get_center() + Vector2(0, 9), 24, WHITE, HORIZONTAL_ALIGNMENT_CENTER)

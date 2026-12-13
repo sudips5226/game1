@@ -12,6 +12,7 @@ var player: Soldier
 var ctrl: PlayerController
 var start_pos := Vector3.ZERO
 var start_ammo := 0
+var yaw_before_move := 0.0
 
 
 func _initialize() -> void:
@@ -123,6 +124,7 @@ func _physics_process(_delta: float) -> bool:
 	if frame == 330:
 		# diagonal push: up and to the right, inside the ring, in an open area
 		player.global_position = Vector3(0, 0.05, -7)
+		yaw_before_move = player.aim_yaw
 		var o := Vector2(200, 500)
 		touch(4, o, true)
 		drag(4, o + Vector2(28, -28), Vector2(28, -28))
@@ -133,7 +135,8 @@ func _physics_process(_delta: float) -> bool:
 		check(absf(ang - 45.0) < 8.0 and Vector2(local_vel.x, local_vel.z).length() > 3.0,
 			"diagonal stick moves diagonally (%.0f degrees, %.1f m/s)" % [ang, Vector2(local_vel.x, local_vel.z).length()])
 		var turn := rad_to_deg(player._body_turn)
-		check(absf(turn + 45.0) < 10.0, "body turns to face where it runs (%.0f degrees)" % turn)
+		check(absf(turn) < 1.0, "PUBG style: body keeps facing the camera while moving diagonally (%.0f degrees)" % turn)
+		check(absf(player.aim_yaw - yaw_before_move) < 0.001, "moving alone doesn't turn the view")
 		touch(4, Vector2(255, 445), false)
 	if frame == 380:
 		GameSettings.layout.clear()

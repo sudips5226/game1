@@ -249,8 +249,10 @@ func _physics_process(delta: float) -> void:
 	_apply_gyro(delta)
 	var firing_input := _fire_button_held or _mouse_fire
 	_input_active_time = maxf(0.0, _input_active_time - delta)
-	if touch_mode and (firing_input or _input_active_time > 0.0 or move.length() > 0.2):
+	# aim assist only helps while you're aiming or shooting, never just because you're walking
+	if touch_mode and (firing_input or _input_active_time > 0.0):
 		_aim_assist(delta)
+	soldier.turn_body_to_movement = GameSettings.face_movement
 
 	_update_aim_point()
 	pivot.rotation.x = soldier.aim_pitch

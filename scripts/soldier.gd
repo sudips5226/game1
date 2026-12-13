@@ -59,6 +59,9 @@ var lean_target := 0.0          # -1 peek left, 0 none, 1 peek right
 var lean := 0.0                 # smoothed towards lean_target
 var _stance := 0.0              # 0 standing .. 1 crouched, smoothed
 var _body_turn := 0.0           # how far the body is turned from the aim, to face where it runs
+## false (default, PUBG style): the body always faces the camera / aim and the legs step in any direction.
+## true (Free Fire style): when running without shooting, the body turns to face the way it's moving.
+var turn_body_to_movement := false
 var _last_shot_time := -100.0
 var _jump_requested := false
 
@@ -200,9 +203,13 @@ func _physics_process(delta: float) -> void:
 	_update_weapon(delta)
 
 
-## Like PUBG: when running without shooting, the body turns to face the way it's moving;
-## when shooting it snaps back to face the aim.
+## Free Fire style (optional): when running without shooting, the body turns to face the way
+## it's moving; when shooting it snaps back to face the aim.
 func _update_body_turn(delta: float) -> void:
+	if not turn_body_to_movement:
+		_body_turn = 0.0
+		_visual.rotation.y = 0.0
+		return
 	var want := 0.0
 	var flat := Vector2(velocity.x, velocity.z)
 	var shooting := trigger_held or GameClock.now - _last_shot_time < 0.5

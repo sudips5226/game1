@@ -37,8 +37,9 @@ dying, with a moment of spawn protection.
 | **R**: reload | R |
 | **AUTO**: auto-fire on/off (shoots by itself when the crosshair is on an enemy) | T |
 
-When you run without shooting, your soldier turns to face the way you're moving, like PUBG; when you shoot,
-they face your aim. Every button can be moved and resized in Settings > Button layout.
+Like PUBG, your soldier always faces where the camera points: the move stick only moves you (forwards,
+sideways, backwards, diagonally) and only your right thumb or the gyro turns you. If you prefer Free Fire's style,
+where the soldier turns to face the way they run, set Settings > Character faces to Movement. Every button can be moved and resized in Settings > Button layout.
 
 **Gyro aiming** is on by default: turn or tilt the phone to aim, and use your thumb for big turns.
 The gear button (top left, or P on a keyboard) pauses the match and opens settings: gyro on/off, gyro speed,
