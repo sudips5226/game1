@@ -29,8 +29,16 @@ dying, with a moment of spawn protection.
 | Left side: put your thumb down anywhere and drag to move | WASD |
 | Right side: drag to look around | Mouse (click to grab it, Esc to let go) |
 | **FIRE**: hold to shoot, drag on it to aim at the same time | Left click |
+| Push the move stick up past its ring: sprint (shooting stops it) | Shift |
+| **JUMP** (jumping while crouched stands you up) | Space |
+| **CROUCH**: tap to crouch, tap again to stand. Smaller target, steadier aim, slower | C |
+| **PEEK L / PEEK R**: lean out around cover; tap again to stand straight | Q / E |
+| Left **FIRE** button: shoot with your left thumb while the right one aims | |
 | **R**: reload | R |
 | **AUTO**: auto-fire on/off (shoots by itself when the crosshair is on an enemy) | T |
+
+When you run without shooting, your soldier turns to face the way you're moving, like PUBG; when you shoot,
+they face your aim. Every button can be moved and resized in Settings > Button layout.
 
 **Gyro aiming** is on by default: turn or tilt the phone to aim, and use your thumb for big turns.
 The gear button (top left, or P on a keyboard) pauses the match and opens settings: gyro on/off, gyro speed,

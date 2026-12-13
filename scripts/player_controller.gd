@@ -7,12 +7,15 @@ extends Node
 ##   left side   - floating stick: put your thumb down anywhere and drag to move
 ##   right side  - drag anywhere to look around
 ##   FIRE button - hold to shoot; you can drag on it to aim at the same time
+##   push the move stick up past its ring - sprint (shooting stops it)
+##   JUMP / CROUCH, PEEK L / PEEK R (tap to lean out around cover, tap again to stand straight)
 ##   R button    - reload
 ##   AUTO button - auto-fire on/off: shoots by itself when the crosshair is on an enemy
 ##   gyro        - tilt / turn the phone to aim (on by default, adjustable in settings)
 ##
 ## Keyboard: WASD to move, mouse to look (click to grab the mouse, Esc to release),
-## left click to shoot, R to reload, T to toggle auto-fire.
+## left click to shoot, R to reload, T to toggle auto-fire, Space jump, C crouch,
+## Q / E peek left / right, Shift sprint.
 
 signal hit_confirmed(killed: bool, headshot: bool)
 signal hurt(amount: float, from_dir: Vector3)
@@ -25,6 +28,7 @@ const ASSIST_ANGLE := deg_to_rad(7.0)
 const ASSIST_SPEED := deg_to_rad(22.0)   # how fast aim assist pulls, per second
 const AUTO_FIRE_ANGLE := deg_to_rad(1.6)
 const GYRO_DEADZONE := 0.015             # rad/s, ignores sensor drift when the phone is still
+const SPRINT_PUSH := 1.25                # push the stick this far up (x its radius) to sprint
 
 var soldier: Soldier
 var match_node: Match
@@ -37,6 +41,7 @@ var touch_mode := true
 var touches := {}                 # index -> {role, origin, pos}
 var _move_vec := Vector2.ZERO
 var _fire_button_held := false
+var _sprint_stick := false
 var _mouse_fire := false
 var _input_active_time := 0.0
 var aim_point := Vector3.ZERO
@@ -81,12 +86,7 @@ func layout() -> Dictionary:
 	var size := get_viewport().get_visible_rect().size
 	return {
 		"size": size,
-		"fire": Vector2(size.x - 170, size.y - 190),
-		"fire_r": 74.0,
-		"reload": Vector2(size.x - 330, size.y - 95),
-		"reload_r": 46.0,
-		"auto": Vector2(size.x - 330, size.y - 250),
-		"auto_r": 40.0,
+		"buttons": ControlsLayout.buttons(size),
 		"move_zone_x": size.x * 0.42,
 	}
 
@@ -109,28 +109,59 @@ func _input(event: InputEvent) -> void:
 				soldier.start_reload()
 			KEY_T:
 				auto_fire = not auto_fire
+			KEY_SPACE:
+				_press_button("jump")
+			KEY_C, KEY_CTRL:
+				_press_button("crouch")
+			KEY_Q:
+				_press_button("lean_left")
+			KEY_E:
+				_press_button("lean_right")
 			KEY_ESCAPE:
 				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+## The button (if any) under a touch. Picks the closest when buttons are near each other.
+func _button_at(pos: Vector2, l: Dictionary) -> String:
+	var best := ""
+	var best_d := INF
+	for id in l.buttons:
+		var b: Dictionary = l.buttons[id]
+		var d: float = pos.distance_to(b.pos)
+		if d <= b.r * 1.15 and d < best_d:
+			best = id
+			best_d = d
+	return best
+
+
+## Taps on one-shot and toggle buttons.
+func _press_button(id: String) -> void:
+	match id:
+		"reload":
+			soldier.start_reload()
+		"auto":
+			auto_fire = not auto_fire
+			GameSettings.auto_fire = auto_fire
+			GameSettings.save_settings()
+		"jump":
+			soldier.jump()
+		"crouch":
+			soldier.crouching = not soldier.crouching
+		"lean_left":
+			soldier.lean_target = 0.0 if soldier.lean_target < 0.0 else -1.0
+		"lean_right":
+			soldier.lean_target = 0.0 if soldier.lean_target > 0.0 else 1.0
 
 
 func _handle_touch(e: InputEventScreenTouch) -> void:
 	var l := layout()
 	if e.pressed:
-		var role := ""
-		if e.position.distance_to(l.fire) <= l.fire_r * 1.15:
-			role = "fire"
-		elif e.position.distance_to(l.reload) <= l.reload_r * 1.2:
-			soldier.start_reload()
+		var role := _button_at(e.position, l)
+		if role == "":
+			role = "move" if e.position.x < l.move_zone_x else "look"
+		elif role != "fire" and role != "fire_left":
+			_press_button(role)
 			role = "button"
-		elif e.position.distance_to(l.auto) <= l.auto_r * 1.2:
-			auto_fire = not auto_fire
-			GameSettings.auto_fire = auto_fire
-			GameSettings.save_settings()
-			role = "button"
-		elif e.position.x < l.move_zone_x:
-			role = "move"
-		else:
-			role = "look"
 		touches[e.index] = {"role": role, "origin": e.position, "pos": e.position}
 	else:
 		touches.erase(e.index)
@@ -145,20 +176,25 @@ func _handle_drag(e: InputEventScreenDrag) -> void:
 	if t.role == "look" or t.role == "fire":
 		_look(e.relative * TOUCH_LOOK_SENS * GameSettings.look_speed)
 	elif t.role == "move":
-		# drag the stick's base along if the thumb goes far past the edge
+		# drag the stick's base along if the thumb goes far past the edge,
+		# except upwards, where pushing past the ring means "sprint"
 		var off: Vector2 = t.pos - t.origin
-		if off.length() > STICK_RADIUS * 1.4:
-			t.origin = t.pos - off.normalized() * STICK_RADIUS * 1.4
+		var limit := STICK_RADIUS * (SPRINT_PUSH + 0.3 if off.y < 0 else 1.4)
+		if off.length() > limit:
+			t.origin = t.pos - off.normalized() * limit
 	_refresh_touch_state()
 
 
 func _refresh_touch_state() -> void:
 	_move_vec = Vector2.ZERO
 	_fire_button_held = false
+	_sprint_stick = false
 	for t in touches.values():
 		if t.role == "move":
-			_move_vec = ((t.pos - t.origin) / STICK_RADIUS).limit_length(1.0)
-		elif t.role == "fire":
+			var off: Vector2 = t.pos - t.origin
+			_move_vec = (off / STICK_RADIUS).limit_length(1.0)
+			_sprint_stick = off.y < -STICK_RADIUS * SPRINT_PUSH and absf(off.x) < absf(off.y) * 0.7
+		elif t.role == "fire" or t.role == "fire_left":
 			_fire_button_held = true
 
 
@@ -203,6 +239,12 @@ func _physics_process(delta: float) -> void:
 	# stick/keys are relative to where the player is facing
 	var basis := Basis(Vector3.UP, soldier.aim_yaw)
 	soldier.wish_dir = basis * Vector3(move.x, 0, move.y)
+	var want_sprint := _sprint_stick if touch_mode else Input.is_physical_key_pressed(KEY_SHIFT)
+	if want_sprint and not soldier.trigger_held:
+		soldier.sprinting = true
+		soldier.crouching = false
+	elif not want_sprint:
+		soldier.sprinting = false
 
 	_apply_gyro(delta)
 	var firing_input := _fire_button_held or _mouse_fire
@@ -212,6 +254,7 @@ func _physics_process(delta: float) -> void:
 
 	_update_aim_point()
 	pivot.rotation.x = soldier.aim_pitch
+	_update_camera_offset()
 	soldier.aim_target_override = aim_point
 	soldier.trigger_held = firing_input or (auto_fire and crosshair_on_enemy)
 	if soldier.ammo == 0 and not soldier.reloading:
@@ -251,6 +294,12 @@ static func gyro_turn_rates(rate: Vector3, gravity: Vector3) -> Vector2:
 		pitch_axis = Vector3.RIGHT  # phone lying flat
 	pitch_axis = pitch_axis.normalized()
 	return Vector2(rate.dot(up), rate.dot(pitch_axis))
+
+
+## Camera follows crouching (lower) and peeking (slides to that side).
+func _update_camera_offset() -> void:
+	pivot.position = Vector3(soldier.lean * Soldier.LEAN_SHIFT, soldier.eye_height(), 0)
+	spring.position.x = 0.75 if soldier.lean >= -0.2 else lerpf(0.75, -0.75, clampf(-soldier.lean, 0.0, 1.0))
 
 
 ## Ray from the camera through the crosshair: where the bullets should go.

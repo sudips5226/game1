@@ -40,6 +40,11 @@ jobs:
           ./godot --headless --path . --script res://tests/gyro_test.gd 2>&1 | tee gyro.log
           grep -q "^PASS" gyro.log
 
+      - name: Press every touch button
+        run: |
+          ./godot --headless --fixed-fps 60 --path . --script res://tests/controls_test.gd -- --difficulty=0 --touch-ui 2>&1 | tee controls.log
+          grep -q "^PASS" controls.log
+
       - name: Play bot-only matches
         run: |
           for seed in 1 2 3; do

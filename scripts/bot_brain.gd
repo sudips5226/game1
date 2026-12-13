@@ -44,6 +44,7 @@ var style := BotProfiles.Style.CAREFUL
 var burst_left := 0.0
 var pause_left := 0.0
 var hold_left := 0.0
+var crouch_in_fight := false      # some bots crouch while shooting, like real players
 var flank_point = null           # side point a flanker visits before the real target
 
 # Set by the play style
@@ -101,6 +102,7 @@ func apply_profile(profile: Dictionary) -> void:
 
 func on_respawn() -> void:
 	state = State.ROAM
+	crouch_in_fight = false
 	target = null
 	target_visible = false
 	last_known_time = -100.0
@@ -140,6 +142,12 @@ func _physics_process(delta: float) -> void:
 		think_left = THINK_INTERVAL
 		_think()
 
+	# stance: crouch only while fighting at range, sprint only when moving between spots
+	soldier.crouching = state == State.ENGAGE and crouch_in_fight and target != null \
+		and target.global_position.distance_to(soldier.global_position) > 7.0
+	soldier.sprinting = state in [State.ROAM, State.CHASE] and style in [BotProfiles.Style.RUSHER, BotProfiles.Style.FLANKER] \
+		and not agent.is_navigation_finished() and agent.distance_to_target() > 6.0
+
 	match state:
 		State.ENGAGE:
 			_do_engage(delta)
@@ -165,6 +173,8 @@ func _think() -> void:
 		if seen != target or not target_visible:
 			# just spotted someone: a short human-like pause before shooting
 			reaction_left = randf_range(0.35, 0.65) / skill
+			var crouch_chance := 0.55 if style in [BotProfiles.Style.HOLDER, BotProfiles.Style.CAREFUL] else 0.15
+			crouch_in_fight = randf() < crouch_chance
 			tracking_time = 0.0
 			aim_error = _random_error(0.9)
 		target = seen

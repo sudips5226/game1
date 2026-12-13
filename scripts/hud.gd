@@ -120,23 +120,24 @@ func _settings_rows() -> Array:
 		["Gyro direction", "Inverted" if GameSettings.gyro_inverted else "Normal", "toggle", "gyro_inv"],
 		["Touch look speed", "%.1f" % GameSettings.look_speed, "number", "look_speed"],
 		["Auto-fire", "On" if controller.auto_fire else "Off", "toggle", "auto"],
+		["Button layout", "Edit", "action", "edit_layout"],
 	]
 
 
 func _settings_layout(vs: Vector2) -> Dictionary:
 	var w := minf(620.0, vs.x - 80)
 	var x := vs.x / 2 - w / 2
-	var y := vs.y * 0.2
+	var y := vs.y * 0.14
 	var rows: Array = []
 	for i in _settings_rows().size():
-		var ry := y + 30 + i * 62
+		var ry := y + 24 + i * 60
 		rows.append({
 			"label": Vector2(x, ry + 36),
 			"value": Rect2(Vector2(x + w - 250, ry), Vector2(250, 52)),
 			"minus": Rect2(Vector2(x + w - 250, ry), Vector2(64, 52)),
 			"plus": Rect2(Vector2(x + w - 64, ry), Vector2(64, 52)),
 		})
-	var bottom := y + 30 + rows.size() * 62 + 18
+	var bottom := y + 24 + rows.size() * 60 + 14
 	return {
 		"rows": rows,
 		"resume": Rect2(Vector2(vs.x / 2 + 10, bottom), Vector2(220, 60)),
@@ -161,7 +162,10 @@ func _settings_input(event: InputEvent) -> void:
 	for i in defs.size():
 		var r: Dictionary = l.rows[i]
 		var id: String = defs[i][3]
-		if defs[i][2] == "toggle" and r.value.has_point(pos):
+		if defs[i][2] == "action" and r.value.has_point(pos):
+			if id == "edit_layout":
+				_open_editor()
+		elif defs[i][2] == "toggle" and r.value.has_point(pos):
 			match id:
 				"gyro":
 					GameSettings.gyro_enabled = not GameSettings.gyro_enabled
@@ -191,13 +195,17 @@ func _settings_input(event: InputEvent) -> void:
 
 func _draw_settings(vs: Vector2) -> void:
 	draw_rect(Rect2(Vector2.ZERO, vs), Color(0.05, 0.06, 0.08, 0.82))
-	_text("SETTINGS", Vector2(vs.x / 2, vs.y * 0.2), 36, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	_text("SETTINGS", Vector2(vs.x / 2, vs.y * 0.14), 36, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 	var l := _settings_layout(vs)
 	var defs := _settings_rows()
 	for i in defs.size():
 		var r: Dictionary = l.rows[i]
 		_text(defs[i][0], r.label, 24, WHITE)
-		if defs[i][2] == "toggle":
+		if defs[i][2] == "action":
+			draw_rect(r.value, Color(0.3, 0.5, 0.9, 0.8))
+			draw_rect(r.value, Color(1, 1, 1, 0.4), false, 2.0)
+			_text(defs[i][1], r.value.get_center() + Vector2(0, 9), 24, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+		elif defs[i][2] == "toggle":
 			var on: bool = defs[i][1] in ["On", "Inverted"]
 			draw_rect(r.value, Color(0.25, 0.75, 0.4, 0.85) if on else Color(1, 1, 1, 0.12))
 			draw_rect(r.value, Color(1, 1, 1, 0.4), false, 2.0)
@@ -255,7 +263,10 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if _settings_open:
-		_settings_input(event)
+		if _editing:
+			_editor_input(event)
+		else:
+			_settings_input(event)
 		get_viewport().set_input_as_handled()
 		return
 	if match_node.started and not match_node.is_over() and _is_gear_tap(event):
@@ -282,7 +293,10 @@ func _draw() -> void:
 	if not match_node.started:
 		return
 	if _settings_open:
-		_draw_settings(size)
+		if _editing:
+			_draw_editor(size)
+		else:
+			_draw_settings(size)
 		return
 	if _damage_flash > 0.0:
 		_draw_damage_edges(size, _damage_flash / 0.45)
@@ -393,29 +407,149 @@ func _draw_touch_controls() -> void:
 	var l := controller.layout()
 	# movement stick
 	var stick := controller.move_stick()
+	var r := PlayerController.STICK_RADIUS
 	if stick.is_empty():
 		var hint := Vector2(170, l.size.y - 170)
-		draw_arc(hint, PlayerController.STICK_RADIUS, 0, TAU, 48, Color(1, 1, 1, 0.18), 3.0)
+		draw_arc(hint, r, 0, TAU, 48, Color(1, 1, 1, 0.18), 3.0)
 		_text("MOVE", hint + Vector2(0, 6), 16, Color(1, 1, 1, 0.3), HORIZONTAL_ALIGNMENT_CENTER)
 	else:
-		var off: Vector2 = (stick.pos - stick.origin).limit_length(PlayerController.STICK_RADIUS)
-		draw_circle(stick.origin, PlayerController.STICK_RADIUS, Color(1, 1, 1, 0.12))
-		draw_arc(stick.origin, PlayerController.STICK_RADIUS, 0, TAU, 48, Color(1, 1, 1, 0.35), 3.0)
+		var off: Vector2 = (stick.pos - stick.origin).limit_length(r * (PlayerController.SPRINT_PUSH + 0.3))
+		draw_circle(stick.origin, r, Color(1, 1, 1, 0.12))
+		draw_arc(stick.origin, r, 0, TAU, 48, Color(1, 1, 1, 0.35), 3.0)
+		# sprint zone above the stick
+		var run_pos: Vector2 = stick.origin + Vector2(0, -r * (PlayerController.SPRINT_PUSH + 0.25))
+		var running := player.sprinting
+		draw_circle(run_pos, 26.0, Color(0.3, 0.9, 0.5, 0.6) if running else Color(1, 1, 1, 0.12))
+		_text("RUN", run_pos + Vector2(0, 6), 14, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 		draw_circle(stick.origin + off, 34.0, Color(1, 1, 1, 0.5))
-	# fire
-	var firing := player.trigger_held
-	draw_circle(l.fire, l.fire_r, Color(1, 0.3, 0.25, 0.55 if firing else 0.32))
-	draw_arc(l.fire, l.fire_r, 0, TAU, 48, Color(1, 1, 1, 0.6), 3.0)
-	_text("FIRE", l.fire + Vector2(0, 8), 22, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
-	# reload
-	draw_circle(l.reload, l.reload_r, Color(1, 1, 1, 0.18))
-	draw_arc(l.reload, l.reload_r, 0, TAU, 40, Color(1, 1, 1, 0.5), 2.0)
-	_text("R", l.reload + Vector2(0, 9), 26, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
-	# auto-fire toggle
-	var on := controller.auto_fire
-	draw_circle(l.auto, l.auto_r, Color(0.3, 0.9, 0.5, 0.45) if on else Color(1, 1, 1, 0.12))
-	draw_arc(l.auto, l.auto_r, 0, TAU, 40, Color(1, 1, 1, 0.5), 2.0)
-	_text("AUTO", l.auto + Vector2(0, 6), 15, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	for id in l.buttons:
+		_draw_button(id, l.buttons[id], _button_active(id))
+
+
+func _button_active(id: String) -> bool:
+	match id:
+		"fire", "fire_left":
+			return player.trigger_held
+		"auto":
+			return controller.auto_fire
+		"crouch":
+			return player.crouching
+		"lean_left":
+			return player.lean_target < 0.0
+		"lean_right":
+			return player.lean_target > 0.0
+		"reload":
+			return player.reloading
+	return false
+
+
+func _draw_button(id: String, b: Dictionary, active: bool) -> void:
+	var is_fire := id.begins_with("fire")
+	var fill := Color(1, 1, 1, 0.14)
+	if is_fire:
+		fill = Color(1, 0.3, 0.25, 0.55 if active else 0.32)
+	elif active:
+		fill = Color(0.3, 0.9, 0.5, 0.5)
+	draw_circle(b.pos, b.r, fill)
+	draw_arc(b.pos, b.r, 0, TAU, 40, Color(1, 1, 1, 0.55), 2.5 if is_fire else 2.0)
+	var fs := int(clampf(b.r * 0.36, 11.0, 24.0))
+	_text(b.label, b.pos + Vector2(0, fs * 0.35), fs, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+# --- button layout editor -------------------------------------------------------
+
+var _editing := false
+var _edit_selected := ""
+var _edit_drag_index := -1
+var _edit_drag_offset := Vector2.ZERO
+
+
+func _open_editor() -> void:
+	_editing = true
+	_edit_selected = ""
+
+
+func _editor_bar(vs: Vector2) -> Dictionary:
+	var y := 14.0
+	return {
+		"smaller": Rect2(Vector2(vs.x / 2 - 250, y), Vector2(110, 54)),
+		"bigger": Rect2(Vector2(vs.x / 2 - 130, y), Vector2(110, 54)),
+		"reset": Rect2(Vector2(vs.x / 2 + 10, y), Vector2(120, 54)),
+		"done": Rect2(Vector2(vs.x / 2 + 140, y), Vector2(110, 54)),
+	}
+
+
+func _editor_input(event: InputEvent) -> void:
+	var vs := get_viewport_rect().size
+	var pressed := false
+	var released := false
+	var pos := Vector2.INF
+	var index := 0
+	if event is InputEventScreenTouch:
+		pos = event.position
+		index = event.index
+		pressed = event.pressed
+		released = not event.pressed
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		pos = event.position
+		pressed = event.pressed
+		released = not event.pressed
+	elif event is InputEventScreenDrag or event is InputEventMouseMotion:
+		if _edit_drag_index >= 0 and _edit_selected != "":
+			var p: Vector2 = event.position
+			var b: Dictionary = ControlsLayout.buttons(vs)[_edit_selected]
+			var new_pos: Vector2 = (p + _edit_drag_offset).clamp(Vector2(b.r, b.r), vs - Vector2(b.r, b.r))
+			ControlsLayout.set_custom(_edit_selected, new_pos, ControlsLayout.scale_of(_edit_selected), vs)
+		return
+	if released:
+		_edit_drag_index = -1
+		return
+	if not pressed:
+		return
+	var bar := _editor_bar(vs)
+	if bar.done.has_point(pos):
+		_editing = false
+		GameSettings.save_settings()
+		return
+	if bar.reset.has_point(pos):
+		GameSettings.layout.clear()
+		return
+	if _edit_selected != "" and (bar.smaller.has_point(pos) or bar.bigger.has_point(pos)):
+		var sc := ControlsLayout.scale_of(_edit_selected) + (0.1 if bar.bigger.has_point(pos) else -0.1)
+		var cur: Dictionary = ControlsLayout.buttons(vs)[_edit_selected]
+		ControlsLayout.set_custom(_edit_selected, cur.pos, sc, vs)
+		return
+	var buttons := ControlsLayout.buttons(vs)
+	_edit_selected = ""
+	for id in buttons:
+		if pos.distance_to(buttons[id].pos) <= buttons[id].r * 1.1:
+			_edit_selected = id
+			_edit_drag_index = index
+			_edit_drag_offset = buttons[id].pos - pos
+
+
+func _draw_editor(vs: Vector2) -> void:
+	draw_rect(Rect2(Vector2.ZERO, vs), Color(0.05, 0.06, 0.08, 0.55))
+	_text("Drag a button to move it. Select one, then use Smaller / Bigger.", Vector2(vs.x / 2, 100), 18,
+		Color(1, 1, 1, 0.8), HORIZONTAL_ALIGNMENT_CENTER)
+	var buttons := ControlsLayout.buttons(vs)
+	for id in buttons:
+		_draw_button(id, buttons[id], id == _edit_selected)
+		if id == _edit_selected:
+			draw_arc(buttons[id].pos, buttons[id].r + 6, 0, TAU, 40, Color(1.0, 0.85, 0.3), 3.0)
+	var hint := Vector2(170, vs.y - 170)
+	draw_arc(hint, PlayerController.STICK_RADIUS, 0, TAU, 48, Color(1, 1, 1, 0.25), 3.0)
+	_text("MOVE (anywhere on the left)", hint + Vector2(0, 6), 14, Color(1, 1, 1, 0.5), HORIZONTAL_ALIGNMENT_CENTER)
+	var bar := _editor_bar(vs)
+	var has_sel := _edit_selected != ""
+	for key in ["smaller", "bigger"]:
+		draw_rect(bar[key], Color(1, 1, 1, 0.2 if has_sel else 0.07))
+		_text("Smaller" if key == "smaller" else "Bigger", bar[key].get_center() + Vector2(0, 8), 20,
+			WHITE if has_sel else Color(1, 1, 1, 0.35), HORIZONTAL_ALIGNMENT_CENTER)
+	draw_rect(bar.reset, Color(0.8, 0.25, 0.2, 0.8))
+	_text("Reset all", bar.reset.get_center() + Vector2(0, 8), 20, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	draw_rect(bar.done, Color(0.25, 0.75, 0.4, 0.9))
+	_text("Done", bar.done.get_center() + Vector2(0, 8), 22, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 func _draw_menu(vs: Vector2) -> void:

@@ -2,7 +2,7 @@ class_name Soldier
 extends CharacterBody3D
 ## One soldier: body, health and rifle. It does nothing on its own:
 ## a PlayerController (touch / keyboard) or a BotBrain (AI) drives it by setting
-## wish_dir, aim_yaw, aim_pitch and trigger_held.
+## wish_dir, aim_yaw, aim_pitch and trigger_held, plus crouching, sprinting, lean_target and jump().
 
 signal died(victim: Soldier, killer: Soldier, headshot: bool)
 signal damaged(amount: float, attacker: Soldier)
@@ -13,9 +13,16 @@ const TEAM_COLORS := [Color(0.20, 0.50, 0.95), Color(0.95, 0.50, 0.15)]
 const MAX_HEALTH := 100.0
 const EYE_HEIGHT := 1.55
 const CHEST_HEIGHT := 1.15
-const HEAD_HIT_Y := 1.42        # a hit above this height (from the feet) is a headshot
+const HEAD_HIT_Y := 1.42        # a hit above this height (from the feet) is a headshot, when standing
 const RADIUS := 0.4
 const HEIGHT := 1.8
+const CROUCH_HEIGHT := 1.25
+const CROUCH_EYE := 1.0
+const CROUCH_SPEED := 0.5       # fraction of normal speed
+const SPRINT_SPEED := 1.4       # multiple of normal speed
+const JUMP_VELOCITY := 6.3      # about a 1 m jump
+const LEAN_ANGLE := 0.26        # radians of body tilt when peeking (about 15 degrees)
+const LEAN_SHIFT := 0.42        # metres the eyes move sideways when peeking
 const GRAVITY := 20.0
 const ACCEL := 40.0
 const SPAWN_PROTECTION := 1.5
@@ -46,6 +53,15 @@ var trigger_held := false
 ## Where the controller wants bullets to go. If unset, shoots straight along the aim.
 var aim_target_override = null
 
+var crouching := false
+var sprinting := false
+var lean_target := 0.0          # -1 peek left, 0 none, 1 peek right
+var lean := 0.0                 # smoothed towards lean_target
+var _stance := 0.0              # 0 standing .. 1 crouched, smoothed
+var _body_turn := 0.0           # how far the body is turned from the aim, to face where it runs
+var _last_shot_time := -100.0
+var _jump_requested := false
+
 var ammo := MAG_SIZE
 var reloading := false
 var reload_left := 0.0
@@ -55,6 +71,9 @@ var last_attacker: Soldier = null
 var last_hurt_time := -100.0
 
 var _body_mesh: MeshInstance3D
+var _visual: Node3D             # everything that tilts and squashes with lean / crouch
+var _shape: CollisionShape3D
+var _capsule: CapsuleShape3D
 var _tracer: MeshInstance3D
 var _tracer_left := 0.0
 var _flash: MeshInstance3D
@@ -65,13 +84,15 @@ func setup(p_team: int, p_name: String) -> void:
 	display_name = p_name
 	collision_layer = 2
 	collision_mask = 1
-	var shape := CollisionShape3D.new()
-	var capsule := CapsuleShape3D.new()
-	capsule.radius = RADIUS
-	capsule.height = HEIGHT
-	shape.shape = capsule
-	shape.position.y = HEIGHT / 2
-	add_child(shape)
+	_shape = CollisionShape3D.new()
+	_capsule = CapsuleShape3D.new()
+	_capsule.radius = RADIUS
+	_capsule.height = HEIGHT
+	_shape.shape = _capsule
+	_shape.position.y = HEIGHT / 2
+	add_child(_shape)
+	_visual = Node3D.new()
+	add_child(_visual)
 	_build_visuals()
 	# not in the match until the first spawn
 	alive = false
@@ -93,7 +114,7 @@ func _build_visuals() -> void:
 	_body_mesh = MeshInstance3D.new()
 	_body_mesh.mesh = body
 	_body_mesh.position.y = 0.7
-	add_child(_body_mesh)
+	_visual.add_child(_body_mesh)
 
 	var head := SphereMesh.new()
 	head.radius = 0.2
@@ -102,7 +123,7 @@ func _build_visuals() -> void:
 	var head_mi := MeshInstance3D.new()
 	head_mi.mesh = head
 	head_mi.position.y = 1.6
-	add_child(head_mi)
+	_visual.add_child(head_mi)
 
 	var visor := BoxMesh.new()
 	visor.size = Vector3(0.3, 0.08, 0.1)
@@ -110,7 +131,7 @@ func _build_visuals() -> void:
 	var visor_mi := MeshInstance3D.new()
 	visor_mi.mesh = visor
 	visor_mi.position = Vector3(0, 1.63, -0.17)
-	add_child(visor_mi)
+	_visual.add_child(visor_mi)
 
 	var gun := BoxMesh.new()
 	gun.size = Vector3(0.08, 0.1, 0.7)
@@ -118,7 +139,7 @@ func _build_visuals() -> void:
 	var gun_mi := MeshInstance3D.new()
 	gun_mi.mesh = gun
 	gun_mi.position = Vector3(0.22, 1.25, -0.4)
-	add_child(gun_mi)
+	_visual.add_child(gun_mi)
 
 	var flash_mesh := SphereMesh.new()
 	flash_mesh.radius = 0.09
@@ -132,7 +153,7 @@ func _build_visuals() -> void:
 	_flash.position = Vector3(0.22, 1.25, -0.8)
 	_flash.visible = false
 	_flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(_flash)
+	_visual.add_child(_flash)
 
 	var tracer_mesh := BoxMesh.new()
 	tracer_mesh.size = Vector3(0.025, 0.025, 1.0)
@@ -148,16 +169,33 @@ func _build_visuals() -> void:
 	add_child(_tracer)
 
 
+func current_height() -> float:
+	return lerpf(HEIGHT, CROUCH_HEIGHT, _stance)
+
+
+func eye_height() -> float:
+	return lerpf(EYE_HEIGHT, CROUCH_EYE, _stance)
+
+
+func head_hit_height() -> float:
+	return eye_height() - 0.13
+
+
 func eye_position() -> Vector3:
-	return global_position + Vector3(0, EYE_HEIGHT, 0)
+	return global_position + global_basis * Vector3(lean * LEAN_SHIFT, eye_height(), 0)
 
 
 func chest_position() -> Vector3:
-	return global_position + Vector3(0, CHEST_HEIGHT, 0)
+	var h := lerpf(CHEST_HEIGHT, 0.75, _stance)
+	return global_position + global_basis * Vector3(lean * LEAN_SHIFT * 0.6, h, 0)
 
 
 func muzzle_position() -> Vector3:
-	return global_position + global_basis * Vector3(0.22, 1.25, -0.8)
+	return _visual.global_transform * Vector3(0.22, 1.25, -0.8)
+
+
+func jump() -> void:
+	_jump_requested = true
 
 
 func aim_direction() -> Vector3:
@@ -176,17 +214,64 @@ func _physics_process(delta: float) -> void:
 	if not alive:
 		return
 	rotation.y = aim_yaw
+	_update_stance(delta)
 
-	var target_vel := wish_dir.limit_length(1.0) * move_speed
+	var speed := move_speed
+	if crouching:
+		speed *= CROUCH_SPEED
+		sprinting = false
+	if sprinting:
+		# only sprint roughly forwards
+		var forward := Vector3(0, 0, -1).rotated(Vector3.UP, aim_yaw)
+		if wish_dir.length() > 0.5 and wish_dir.normalized().dot(forward) > 0.6:
+			speed *= SPRINT_SPEED
+		else:
+			sprinting = false
+	if absf(lean) > 0.3:
+		speed *= 0.75
+	var target_vel := wish_dir.limit_length(1.0) * speed
 	velocity.x = move_toward(velocity.x, target_vel.x, ACCEL * delta)
 	velocity.z = move_toward(velocity.z, target_vel.z, ACCEL * delta)
 	if is_on_floor():
 		velocity.y = 0.0
+		if _jump_requested:
+			if crouching:
+				crouching = false   # jump while crouched = stand up
+			else:
+				velocity.y = JUMP_VELOCITY
 	else:
 		velocity.y -= GRAVITY * delta
+	_jump_requested = false
 	move_and_slide()
+	_update_body_turn(delta)
 
 	_update_weapon(delta)
+
+
+## Like PUBG: when running without shooting, the body turns to face the way it's moving;
+## when shooting it snaps back to face the aim.
+func _update_body_turn(delta: float) -> void:
+	var want := 0.0
+	var flat := Vector2(velocity.x, velocity.z)
+	var shooting := trigger_held or GameClock.now - _last_shot_time < 0.5
+	if flat.length() > 1.0 and not shooting and absf(lean) < 0.2:
+		var move_yaw := atan2(-velocity.x, -velocity.z)
+		want = wrapf(move_yaw - aim_yaw, -PI, PI)
+	if shooting:
+		_body_turn = 0.0
+	else:
+		_body_turn = lerp_angle(_body_turn, want, minf(1.0, delta * 12.0))
+	_visual.rotation.y = _body_turn
+
+
+func _update_stance(delta: float) -> void:
+	_stance = move_toward(_stance, 1.0 if crouching else 0.0, delta * 6.0)
+	lean = move_toward(lean, clampf(lean_target, -1.0, 1.0), delta * 6.0)
+	var h := current_height()
+	_capsule.height = h
+	_shape.position = Vector3(lean * LEAN_SHIFT * 0.5, h / 2, 0)
+	_visual.scale = Vector3(1, h / HEIGHT, 1)
+	_visual.rotation.z = -lean * LEAN_ANGLE
 
 
 func _process(delta: float) -> void:
@@ -205,6 +290,8 @@ func _update_weapon(delta: float) -> void:
 			reloading = false
 			ammo = MAG_SIZE
 		return
+	if trigger_held:
+		sprinting = false   # shooting stops a sprint
 	if trigger_held and cooldown <= 0.0:
 		if ammo > 0:
 			_fire()
@@ -222,6 +309,7 @@ func start_reload() -> void:
 func _fire() -> void:
 	ammo -= 1
 	cooldown = FIRE_INTERVAL
+	_last_shot_time = GameClock.now
 	protected_until = 0.0  # shooting ends spawn protection
 
 	var from := eye_position()
@@ -232,6 +320,10 @@ func _fire() -> void:
 		dir = aim_direction()
 	var horizontal_speed := Vector2(velocity.x, velocity.z).length()
 	var spread := BASE_SPREAD_DEG + extra_spread_deg + MOVING_SPREAD_DEG * clampf(horizontal_speed / move_speed, 0.0, 1.0)
+	if crouching:
+		spread *= 0.65
+	if not is_on_floor():
+		spread += 3.0
 	dir = _apply_spread(dir, deg_to_rad(spread))
 
 	var to := from + dir * RANGE
@@ -242,7 +334,7 @@ func _fire() -> void:
 		end = hit.position
 		var victim = hit.collider
 		if victim is Soldier and victim.alive and victim.team != team:
-			var headshot: bool = (hit.position.y - victim.global_position.y) >= HEAD_HIT_Y
+			var headshot: bool = (hit.position.y - victim.global_position.y) >= victim.head_hit_height()
 			var dmg := BODY_DAMAGE * (HEAD_MULTIPLIER if headshot else 1.0)
 			var killed: bool = victim.take_damage(dmg, self, headshot)
 			hit_landed.emit(victim, killed, headshot)
@@ -315,4 +407,12 @@ func respawn(pos: Vector3, yaw: float) -> void:
 	visible = true
 	collision_layer = 2
 	last_attacker = null
+	crouching = false
+	sprinting = false
+	lean_target = 0.0
+	lean = 0.0
+	_stance = 0.0
+	_body_turn = 0.0
+	_update_stance(0.0)
+	_visual.rotation.y = 0.0
 	protected_until = _now() + SPAWN_PROTECTION
