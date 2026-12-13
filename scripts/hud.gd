@@ -21,6 +21,7 @@ var _damage_flash := 0.0
 var _feed: Array = []               # [text, color, time_left]
 var _last_killer_name := ""
 var _ended_at := -1.0
+var _hurt_marks: Array = []         # [where the shot came from, time left, strength]
 var _sound_marks: Array = []        # [world position, kind ("shot"/"step"), time left]
 var _menu_open := false
 var _menu_choice := 1
@@ -300,8 +301,25 @@ func _on_hit(killed: bool, _headshot: bool) -> void:
 	_hitmarker_kill = killed
 
 
-func _on_hurt(_amount: float, _dir: Vector3) -> void:
+func _on_hurt(amount: float, dir: Vector3) -> void:
 	_damage_flash = 0.45
+	if dir != Vector3.ZERO:
+		_hurt_marks.append([player.global_position + dir * 10.0, 1.6, clampf(amount / 40.0, 0.4, 1.0)])
+		if _hurt_marks.size() > 4:
+			_hurt_marks.pop_front()
+
+
+## Red arcs near the screen edge pointing to where you were shot from (like PUBG).
+func _draw_hurt_marks(c: Vector2) -> void:
+	var cam := controller.camera
+	var forward := -cam.global_basis.z
+	var cam_yaw := atan2(-forward.x, -forward.z)
+	for m in _hurt_marks:
+		var to: Vector3 = m[0] - player.global_position
+		var angle := wrapf(atan2(-to.x, -to.z) - cam_yaw, -PI, PI)
+		var mid := atan2(-cos(angle), -sin(angle))
+		var alpha := clampf(m[1], 0.0, 1.0)
+		draw_arc(c, 205.0, mid - 0.32, mid + 0.32, 24, Color(1.0, 0.12, 0.08, 0.85 * alpha), 6.0 + 6.0 * m[2])
 
 
 func _on_kill(killer: Soldier, victim: Soldier, headshot: bool) -> void:
@@ -321,6 +339,9 @@ func _process(delta: float) -> void:
 	for e in _feed:
 		e[2] -= delta
 	_feed = _feed.filter(func(e): return e[2] > 0.0)
+	for m in _hurt_marks:
+		m[1] -= delta
+	_hurt_marks = _hurt_marks.filter(func(m): return m[1] > 0.0)
 	for m in _sound_marks:
 		m[2] -= delta
 	_sound_marks = _sound_marks.filter(func(m): return m[2] > 0.0)
@@ -377,6 +398,7 @@ func _draw() -> void:
 	_draw_feed(size)
 	if player.alive:
 		_draw_sound_marks(size / 2)
+		_draw_hurt_marks(size / 2)
 		_draw_crosshair(size / 2)
 		_draw_health(size)
 		_draw_ammo(size)

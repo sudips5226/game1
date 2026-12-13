@@ -205,6 +205,7 @@ func _physics_process(_delta: float) -> bool:
 			if s2 != player:
 				s2.set_physics_process(false)
 				s2.alive = false
+		GameSettings.layout.clear()   # back to the default buttons before settings get saved
 		# tuning page: gear > Tune > + on run speed
 		var gear: Vector2 = Hud.GEAR_POS
 		touch(7, gear, true)
@@ -240,6 +241,7 @@ func _physics_process(_delta: float) -> bool:
 	if frame == 740:
 		GameSettings.tuning.clear()
 		GameSettings.layout.clear()
+		GameSettings.save_settings()   # leave no test layout behind
 		if failures.is_empty():
 			print("PASS")
 		quit(1 if failures else 0)
