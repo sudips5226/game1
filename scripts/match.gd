@@ -1,10 +1,13 @@
 class_name Match
 extends Node
 ## Team deathmatch rules: scores, respawns, the clock, and the end of the match.
+## On a phone that joined someone else's game (net_client), the host runs these rules and this
+## copy only shows what the host says happened.
 
 signal score_changed(scores: Array)
 signal kill_feed(killer: Soldier, victim: Soldier, headshot: bool)
 signal match_ended(winner_team: int)   # -1 = draw
+signal spawned(soldier: Soldier)
 
 const TEAM_NAMES := ["BLUE", "ORANGE"]
 
@@ -24,6 +27,7 @@ var kills := {}                   # Soldier -> kills this match
 var deaths := {}                  # Soldier -> deaths this match
 var _respawn_queue := {}          # Soldier -> time it comes back
 var _spawn_index := [0, 0]
+var net_client := false
 
 
 func start() -> void:
@@ -35,7 +39,8 @@ func start() -> void:
 		deaths[s] = 0
 		s.died.connect(_on_died)
 		s.shot_fired.connect(_on_shot_fired)
-		_spawn(s)
+		if not net_client:
+			_spawn(s)
 
 
 func is_over() -> bool:
@@ -52,6 +57,9 @@ func _physics_process(delta: float) -> void:
 	GameClock.now += delta
 	if not started or is_over():
 		return
+	if net_client:
+		time_left = maxf(0.0, time_left - delta)   # the host keeps the real clock
+		return
 	time_left -= delta
 	if time_left <= 0.0:
 		time_left = 0.0
@@ -65,6 +73,13 @@ func _physics_process(delta: float) -> void:
 
 func _on_died(victim: Soldier, killer: Soldier, headshot: bool) -> void:
 	deaths[victim] = deaths.get(victim, 0) + 1
+	if net_client:
+		# the host already counted the score; just keep the table and the respawn countdown
+		if killer and killer.team != victim.team:
+			kills[killer] = kills.get(killer, 0) + 1
+		kill_feed.emit(killer, victim, headshot)
+		_respawn_queue[victim] = GameClock.now + respawn_delay
+		return
 	if killer and killer.team != victim.team:
 		kills[killer] = kills.get(killer, 0) + 1
 		scores[killer.team] += 1
@@ -104,6 +119,24 @@ func _spawn(s: Soldier) -> void:
 	s.respawn(best, yaw)
 	if brains.has(s):
 		brains[s].on_respawn()
+	spawned.emit(s)
+
+
+## Joining phone: the host respawned this soldier.
+func net_respawned(s: Soldier) -> void:
+	_respawn_queue.erase(s)
+	if brains.has(s):
+		brains[s].on_respawn()
+
+
+## Joining phone: the host says the match is over.
+func net_end(p_winner: int, p_scores: Array) -> void:
+	if is_over():
+		return
+	scores = p_scores
+	winner = p_winner
+	_respawn_queue.clear()
+	match_ended.emit(winner)
 
 
 func _finish() -> void:

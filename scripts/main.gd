@@ -1,5 +1,7 @@
 extends Node3D
-## Sets up one match: lighting, the warehouse, 4 v 4 soldiers, the camera and the HUD.
+## Sets up one match: lighting, the map, 4 v 4 soldiers, the camera and the HUD.
+## In a multiplayer match (see Net) the host's settings decide the map, and soldiers played on
+## other phones are puppets that follow the network.
 ##
 ## Command-line options (after "--"):
 ##   --autoplay        the player's soldier is a bot too (used by tests and screenshots)
@@ -33,6 +35,7 @@ func _ready() -> void:
 	GameSettings.load_settings()
 	GameSettings.apply_display()
 	var map_id: String = GameSettings.map_id
+	var net := Net.online() and Net.instance.in_match
 	for arg in OS.get_cmdline_user_args():
 		if arg == "--autoplay":
 			autoplay = true
@@ -46,6 +49,10 @@ func _ready() -> void:
 			seed(int(arg.get_slice("=", 1)))
 		elif arg.begins_with("--map="):
 			map_id = arg.get_slice("=", 1)
+	var cfg: Dictionary = Net.instance.config if net else {}
+	if net:
+		map_id = cfg.map
+		kills = cfg.kills
 
 	arena = Arena.new()
 	arena.name = "Arena"
@@ -61,20 +68,34 @@ func _ready() -> void:
 	match_node.name = "Match"
 	match_node.arena = arena
 	match_node.kill_target = kills
+	match_node.net_client = net and Net.is_client()
 	add_child(match_node)
 
+	var my_slot := (cfg.slots as Array).find(Net.instance.my_id()) if net else 0
 	for team in 2:
 		for i in TEAM_SIZE:
+			var idx := team * TEAM_SIZE + i
 			var s := Soldier.new()
 			s.name = "%s_%d" % [Match.TEAM_NAMES[team], i]
 			add_child(s)
-			s.setup(team, BOT_NAMES[team][i])
+			var peer: int = int(cfg.slots[idx]) if net else 0
+			var who: String = cfg.names[idx] if net else BOT_NAMES[team][i]
+			if net and idx == my_slot:
+				who = "You"
+			s.setup(team, who)
+			if peer != 0:
+				s.set_meta("human", true)
 			s.grenade_thrown.connect(_on_grenade_thrown)
+			s.shot_fired.connect(_on_shot)
 			match_node.soldiers.append(s)
-			if team == 0 and i == 0:
+			if idx == my_slot:
 				player = s
+				s.set_meta("human", true)
 				if not autoplay:
 					continue
+			elif net and (Net.is_client() or peer != 0):
+				s.puppet = true     # played on another phone (or, on a joining phone, by the host)
+				continue
 			var brain := BotBrain.new()
 			brain.name = "Brain_" + s.name
 			add_child(brain)
@@ -105,6 +126,9 @@ func _ready() -> void:
 	overview_camera.look_at_from_position(view[0], view[1])
 	overview_camera.make_current()
 
+	if net:
+		Net.instance.scene_ready(self)    # the host starts everyone together
+		return
 	if autoplay and difficulty < 0:
 		difficulty = 1
 	if difficulty >= 0:
@@ -112,10 +136,13 @@ func _ready() -> void:
 	else:
 		hud.show_menu(_load_difficulty())
 		hud.start_requested.connect(start_match)
+		if Net.online():
+			hud.open_lobby()     # back from a match with friends
 
 
 func start_match(difficulty: int) -> void:
-	_save_difficulty(difficulty)
+	if not Net.online():
+		_save_difficulty(difficulty)
 	match_node.difficulty = difficulty
 	# every bot gets its own skill and play style, reshuffled every match
 	for team in 2:
@@ -124,8 +151,6 @@ func start_match(difficulty: int) -> void:
 			if s.team == team and match_node.brains.has(s):
 				team_bots.append(s)
 		var profiles := BotProfiles.make_team(difficulty, TEAM_SIZE)
-		if team == 0 and not autoplay:
-			profiles.pop_back()  # the player takes one slot on blue
 		for i in team_bots.size():
 			match_node.brains[team_bots[i]].apply_profile(profiles[i])
 	if not autoplay:
@@ -134,9 +159,51 @@ func start_match(difficulty: int) -> void:
 	match_node.start()
 
 
-## A soldier let go of a grenade: put it in the world.
+## A soldier let go of a grenade: put it in the world (in multiplayer, the host does that).
 func _on_grenade_thrown(s: Soldier, kind: String, pos: Vector3, vel: Vector3, fuse: float) -> void:
-	Grenade.spawn(self, kind, pos, vel, fuse, s)
+	if Net.online() and Net.instance.in_match:
+		Net.instance.send_throw(s, kind, pos, vel, fuse)
+	else:
+		Grenade.spawn(self, kind, pos, vel, fuse, s)
+
+
+## Shots by soldiers this phone runs are shown on the other phones.
+func _on_shot(s: Soldier) -> void:
+	if Net.online() and Net.instance.in_match and s.simulated_here():
+		Net.instance.send_shot(s)
+
+
+## Multiplayer: every phone has loaded the map, go.
+func begin_net_match() -> void:
+	if match_node.started:
+		return
+	if Net.is_host():
+		Net.instance.watch_match(match_node)
+		start_match(int(Net.instance.config.difficulty))
+	else:
+		if not autoplay:
+			player.loadout = Weapons.sanitize(GameSettings.loadout)
+		controller.camera.make_current()
+		match_node.start()
+
+
+## Host: a friend left mid-match; a bot takes over their soldier.
+func net_player_left(peer_id: int) -> void:
+	var idx := (Net.instance.config.slots as Array).find(peer_id)
+	if idx < 0:
+		return
+	Net.instance.config.slots[idx] = 0
+	var s: Soldier = match_node.soldiers[idx]
+	s.puppet = false
+	s.remove_meta("human")
+	s.display_name += " (bot)"
+	var brain := BotBrain.new()
+	add_child(brain)
+	brain.setup(s, match_node, arena)
+	brain.apply_profile({"skill": 1.0, "style": BotProfiles.Style.CAREFUL})
+	match_node.brains[s] = brain
+	if s.alive:
+		brain.on_respawn()
 
 
 func _load_difficulty() -> int:
