@@ -28,6 +28,8 @@ const HALF_LAYOUT := [
 	[0.0, -11.5, 6.0, 1.2, 0.6, "barrier"],
 	# steel column
 	[12.0, 0.0, 0.6, WALL_HEIGHT, 0.6, "pillar"],
+	# big industrial tank in the corner behind the spawn
+	[-17.4, -13.4, 3.0, 1.92, 3.3, "tank"],
 ]
 
 ## Obstacles that sit on the centre and are already symmetric.
@@ -35,15 +37,22 @@ const CENTER_LAYOUT := [
 	[0.0, 0.0, 2.4, 1.2, 2.4, "crate"],
 ]
 
+## Real models (Kenney City Kit Industrial, CC0) used in place of plain boxes.
+const MODELS := {
+	"container": [preload("res://assets/props/shipping-container-a.glb"), preload("res://assets/props/shipping-container-b.glb")],
+	"tank": [preload("res://assets/props/detail-tank-large.glb")],
+}
+
 const COLORS := {
-	"floor": Color(0.26, 0.27, 0.29),
-	"wall": Color(0.30, 0.31, 0.34),
-	"rack": Color(0.26, 0.38, 0.55),
+	"floor": Color(0.25, 0.25, 0.26),
+	"wall": Color(0.32, 0.33, 0.35),
+	"rack": Color(0.17, 0.24, 0.34),      # steel-blue pallet racking uprights
 	"container": Color(0.62, 0.22, 0.18),
-	"crate": Color(0.55, 0.40, 0.24),
-	"barrier": Color(0.55, 0.55, 0.50),
+	"tank": Color(0.5, 0.5, 0.5),
+	"crate": Color(0.46, 0.37, 0.26),     # cardboard / plywood
+	"barrier": Color(0.5, 0.5, 0.47),     # concrete
 	"pillar": Color(0.20, 0.20, 0.22),
-	"stripe": Color(0.85, 0.70, 0.15),
+	"stripe": Color(0.78, 0.42, 0.1),     # orange rack beams and floor lines
 	"beam": Color(0.18, 0.18, 0.20),
 }
 
@@ -116,6 +125,49 @@ func _add_box(center: Vector3, size: Vector3, kind: String, solid := true) -> vo
 		add_child(mi)
 
 
+## A solid box for collision, shown as a real model stretched to the same size.
+func _add_model(ground_center: Vector3, size: Vector3, kind: String) -> void:
+	var body := StaticBody3D.new()
+	body.collision_layer = 1
+	body.collision_mask = 0
+	body.position = ground_center + Vector3(0, size.y / 2, 0)
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = size
+	shape.shape = box
+	body.add_child(shape)
+	add_child(body)
+	var variants: Array = MODELS[kind]
+	var model: Node3D = variants[_model_count % variants.size()].instantiate()
+	_model_count += 1
+	# a holder node takes the rotation; the model inside gets stretched to the exact box size
+	var holder := Node3D.new()
+	body.add_child(holder)
+	holder.add_child(model)
+	var along_x := size.x > size.z
+	holder.rotation.y = PI / 2 if along_x else 0.0
+	var fit := Vector3(size.z, size.y, size.x) if along_x else size
+	var b := _local_bounds(model)
+	model.scale = Vector3(fit.x / b.size.x, fit.y / b.size.y, fit.z / b.size.z)
+	var center := b.get_center() * model.scale
+	model.position = Vector3(-center.x, -size.y / 2 - b.position.y * model.scale.y, -center.z)
+
+
+var _model_count := 0
+
+
+## Bounding box of all meshes in a model, in the model's own space (before any scaling).
+func _local_bounds(model: Node3D) -> AABB:
+	var inv := model.global_transform.affine_inverse()
+	var out := AABB()
+	var first := true
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		var b: AABB = (inv * mi.global_transform) * mi.get_aabb()
+		out = b if first else out.merge(b)
+		first = false
+	return out
+
+
 func _add_floor() -> void:
 	_add_box(Vector3(0, -0.5, 0), Vector3(HALF_X * 2 + 2, 1.0, HALF_Z * 2 + 2), "floor")
 
@@ -131,7 +183,10 @@ func _add_walls() -> void:
 
 func _add_obstacle(ground_center: Vector3, size: Vector3, kind: String) -> void:
 	var center := ground_center + Vector3(0, size.y / 2, 0)
-	_add_box(center, size, kind)
+	if MODELS.has(kind):
+		_add_model(ground_center, size, kind)
+	else:
+		_add_box(center, size, kind)
 	obstacle_boxes.append(AABB(center - size / 2, size))
 	if kind == "rack":
 		# shelf boards, purely visual, so the racks read as shelving
