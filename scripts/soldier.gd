@@ -85,7 +85,7 @@ var last_attacker: Soldier = null
 var last_hurt_time := -100.0
 
 var _visual: Node3D             # tilts when peeking; the body always faces the aim (PUBG style)
-var _model: SoldierModel        # the animated body inside _visual
+var _model: SwatModel           # the animated SWAT soldier inside _visual
 var _dead_time := 0.0
 var _shape: CollisionShape3D
 var _capsule: CapsuleShape3D
@@ -115,7 +115,7 @@ func setup(p_team: int, p_name: String) -> void:
 	add_child(_shape)
 	_visual = Node3D.new()
 	add_child(_visual)
-	_model = SoldierModel.new()
+	_model = SwatModel.new()
 	_visual.add_child(_model)
 	_build_visuals()
 	_gun_audio = Sfx.make_emitter(self, Sfx.GUN_RANGE, 9.0, 6)
@@ -154,7 +154,7 @@ func eye_height() -> float:
 
 
 func head_hit_height() -> float:
-	return lerpf(eye_height() - 0.13, 0.62, _prone_blend)
+	return lerpf(eye_height() - 0.06, 0.62, _prone_blend)
 
 
 func eye_position() -> Vector3:
@@ -197,6 +197,7 @@ func set_slot_instant(i: int) -> void:
 	slot = i
 	ammo = ammo_in[slot]
 	switching_left = 0.0
+	_model.set_weapon(weapon_id())
 
 
 func switch_weapon(to_slot := -1) -> void:
@@ -211,6 +212,7 @@ func switch_weapon(to_slot := -1) -> void:
 	reloading = false
 	switching_left = Weapons.SWITCH_TIME
 	_burst = 0
+	_model.set_weapon(weapon_id())
 	Sfx.play(_body_audio, Sfx.SWITCH, -6.0)
 	weapon_switched.emit(self)
 
@@ -627,6 +629,7 @@ func respawn(pos: Vector3, yaw: float) -> void:
 	velocity = Vector3.ZERO
 	health = MAX_HEALTH
 	slot = 0
+	_model.set_weapon("rifle")
 	ammo_in = [int(Weapons.stat(Weapons.SLOTS[0], "mag")), int(Weapons.stat(Weapons.SLOTS[1], "mag"))]
 	ammo = ammo_in[0]
 	aiming = false
