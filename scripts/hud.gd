@@ -24,6 +24,7 @@ var _ended_at := -1.0
 var _hurt_marks: Array = []         # [where the shot came from, time left, strength]
 var _sound_marks: Array = []        # [world position, kind ("shot"/"step"), time left]
 var _menu_open := false
+var _menu_page := "main"            # "main", "friends" (host or find a game) or "lobby"
 var _menu_choice := 1
 var _settings_open := false
 var _settings_page := "main"        # "main", "tuning", "graphics" or "loadout"
@@ -65,8 +66,9 @@ func _menu_rects(vs: Vector2) -> Dictionary:
 		options.append(Rect2(Vector2(left + i * (card.x + gap), vs.y * 0.29), Vector2(card.x, 60)))
 		cards.append(Rect2(Vector2(left + i * (card.x + gap), vs.y * 0.49), card))
 	var y := vs.y * 0.49 + card.y + 26
-	var play := Rect2(Vector2(vs.x / 2 - 140, y), Vector2(280, 70))
-	return {"cards": cards, "options": options, "play": play}
+	var play := Rect2(Vector2(vs.x / 2 - 300, y), Vector2(290, 70))
+	var friends := Rect2(Vector2(vs.x / 2 + 10, y), Vector2(290, 70))
+	return {"cards": cards, "options": options, "play": play, "friends": friends}
 
 
 func _menu_input(event: InputEvent) -> void:
@@ -75,7 +77,7 @@ func _menu_input(event: InputEvent) -> void:
 		pos = event.position
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		pos = event.position
-	elif event is InputEventKey and event.pressed and not event.echo:
+	elif event is InputEventKey and event.pressed and not event.echo and _menu_page == "main":
 		match event.physical_keycode:
 			KEY_1, KEY_2, KEY_3:
 				_menu_choice = event.physical_keycode - KEY_1
@@ -88,7 +90,16 @@ func _menu_input(event: InputEvent) -> void:
 		return
 	if pos == Vector2.INF:
 		return
+	if _menu_page == "friends":
+		_friends_input(pos)
+		return
+	if _menu_page == "lobby":
+		_lobby_input(pos)
+		return
 	var r := _menu_rects(get_viewport_rect().size)
+	if r.friends.has_point(pos):
+		_open_friends()
+		return
 	for i in 3:
 		if r.cards[i].has_point(pos):
 			_menu_choice = i
@@ -132,7 +143,8 @@ func _open_settings() -> void:
 	controller.touches.clear()
 	controller._refresh_touch_state()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	get_tree().paused = true
+	if not Net.online():
+		get_tree().paused = true   # with friends the match keeps going
 
 
 func _close_settings() -> void:
@@ -288,7 +300,11 @@ func _settings_input(event: InputEvent) -> void:
 		_close_settings()
 	elif l.quit.has_point(pos):
 		_close_settings()
-		get_tree().reload_current_scene()
+		if Net.online():
+			Net.instance.leave()
+			get_tree().change_scene_to_file("res://scenes/main.tscn")
+		else:
+			get_tree().reload_current_scene()
 
 
 func _draw_settings(vs: Vector2) -> void:
@@ -410,6 +426,9 @@ func _on_kill(killer: Soldier, victim: Soldier, headshot: bool) -> void:
 
 
 func _process(delta: float) -> void:
+	if _menu_open and _menu_page == "lobby" and not Net.online():
+		_menu_page = "friends"     # couldn't connect, or the host left
+		Net.get_or_create(get_tree()).start_scan()
 	if _pending_loadout and not player.alive:
 		_pending_loadout = false
 		player.loadout = Weapons.sanitize(GameSettings.loadout)
@@ -450,7 +469,10 @@ func _input(event: InputEvent) -> void:
 		or (event is InputEventKey and event.pressed)
 	if tapped:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		get_tree().reload_current_scene()
+		if Net.is_host():
+			Net.instance.back_to_lobby()
+		elif not Net.online():
+			get_tree().reload_current_scene()
 
 
 # --- drawing ----------------------------------------------------------------
@@ -810,6 +832,12 @@ func _draw_editor(vs: Vector2) -> void:
 
 func _draw_menu(vs: Vector2) -> void:
 	draw_rect(Rect2(Vector2.ZERO, vs), Color(0.05, 0.06, 0.08, 0.6))
+	if _menu_page == "friends":
+		_draw_friends(vs)
+		return
+	if _menu_page == "lobby":
+		_draw_lobby(vs)
+		return
 	_text("WAREHOUSE", Vector2(vs.x / 2, vs.y * 0.14), 60, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 	_text("4 v 4  ·  First to %d kills  ·  Offline" % match_node.kill_target, Vector2(vs.x / 2, vs.y * 0.14 + 36),
 		20, Color(1, 1, 1, 0.7), HORIZONTAL_ALIGNMENT_CENTER)
@@ -833,7 +861,9 @@ func _draw_menu(vs: Vector2) -> void:
 		_text(BotProfiles.DIFFICULTY_NAMES[i], Vector2(c.x, rect.position.y + 40), 28, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 		_wrapped(BotProfiles.DIFFICULTY_HINTS[i], Rect2(rect.position + Vector2(12, 52), Vector2(rect.size.x - 24, 50)), 14)
 	draw_rect(r.play, Color(0.25, 0.75, 0.4, 0.9))
-	_text("PLAY", r.play.get_center() + Vector2(0, 12), 34, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	_text("PLAY vs BOTS", r.play.get_center() + Vector2(0, 11), 30, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	draw_rect(r.friends, Color(0.3, 0.5, 0.9, 0.9))
+	_text("PLAY WITH FRIENDS", r.friends.get_center() + Vector2(0, 10), 26, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 func _wrapped(t: String, rect: Rect2, font_size: int) -> void:
@@ -868,7 +898,12 @@ func _draw_end_screen(size: Vector2) -> void:
 		Vector2(c.x, size.y * 0.16 + 40), 26, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 	_draw_player_table(size)
 	if GameClock.now - _ended_at >= 1.5:
-		_text("Tap to play again", Vector2(c.x, size.y - 30), 22, Color(1, 1, 1, 0.8), HORIZONTAL_ALIGNMENT_CENTER)
+		var again := "Tap to play again"
+		if Net.is_host():
+			again = "Tap to go back to the lobby"
+		elif Net.online():
+			again = "Waiting for the host..."
+		_text(again, Vector2(c.x, size.y - 30), 22, Color(1, 1, 1, 0.8), HORIZONTAL_ALIGNMENT_CENTER)
 
 
 ## Who played how: each bot's skill and style, with kills and deaths.
@@ -883,12 +918,180 @@ func _draw_player_table(size: Vector2) -> void:
 		for s in rows:
 			var who: String = s.display_name
 			var info := "You"
-			if match_node.brains.has(s):
+			if s != player and s.has_meta("human"):
+				info = "Player"
+			elif match_node.brains.has(s) and s != player:
 				var b: BotBrain = match_node.brains[s]
 				info = "%s · %s" % [BotProfiles.skill_label(b.skill), BotProfiles.STYLE_NAMES[b.style]]
+			elif s != player:
+				info = "Bot"
 			var line_col := Color(1.0, 0.9, 0.5) if s == player else WHITE
 			_text(who, Vector2(x, y + 8), 20, line_col)
 			_text(info, Vector2(x + 110, y + 8), 15, Color(1, 1, 1, 0.65))
 			_text("%d / %d" % [match_node.kills.get(s, 0), match_node.deaths.get(s, 0)], Vector2(x + col_w, y + 8), 20,
 				line_col, HORIZONTAL_ALIGNMENT_RIGHT)
 			y += 34
+
+
+# --- playing with friends: host or find a game, then the lobby ---------------------------------
+
+func _open_friends() -> void:
+	_menu_page = "friends"
+	Net.get_or_create(get_tree()).start_scan()
+
+
+## Shows the lobby (after hosting, joining, or coming back from a match with friends).
+func open_lobby() -> void:
+	_menu_open = true
+	_menu_page = "lobby"
+	if Net.instance:
+		Net.instance.stop_scan()
+
+
+func _friends_rects(vs: Vector2) -> Dictionary:
+	var games: Array[Rect2] = []
+	for k in 4:
+		games.append(Rect2(Vector2(vs.x / 2 - 320, vs.y * 0.53 + k * 62), Vector2(640, 54)))
+	return {
+		"host": Rect2(Vector2(vs.x / 2 - 170, vs.y * 0.3), Vector2(340, 66)),
+		"games": games,
+		"back": Rect2(Vector2(40, vs.y - 90), Vector2(200, 60)),
+	}
+
+
+func _friends_input(pos: Vector2) -> void:
+	var net := Net.get_or_create(get_tree())
+	var r := _friends_rects(get_viewport_rect().size)
+	if r.back.has_point(pos):
+		net.stop_scan()
+		net.leave()
+		_menu_page = "main"
+		return
+	if r.host.has_point(pos):
+		GameSettings.difficulty = _menu_choice
+		if net.host():
+			open_lobby()
+		return
+	var ips := net.found_games.keys()
+	for k in mini(ips.size(), 4):
+		if r.games[k].has_point(pos):
+			net.join(ips[k])
+			open_lobby()
+			return
+
+
+func _draw_friends(vs: Vector2) -> void:
+	var net := Net.instance
+	_text("PLAY WITH FRIENDS", Vector2(vs.x / 2, vs.y * 0.13), 46, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	_text("Everyone joins the same Wi-Fi, or one phone turns on Personal Hotspot and the others join it.",
+		Vector2(vs.x / 2, vs.y * 0.13 + 36), 17, Color(1, 1, 1, 0.75), HORIZONTAL_ALIGNMENT_CENTER)
+	_text("No internet needed. Up to 8 players; bots fill the empty spots.",
+		Vector2(vs.x / 2, vs.y * 0.13 + 60), 17, Color(1, 1, 1, 0.75), HORIZONTAL_ALIGNMENT_CENTER)
+	var r := _friends_rects(vs)
+	draw_rect(r.host, Color(0.25, 0.75, 0.4, 0.9))
+	_text("HOST A GAME", r.host.get_center() + Vector2(0, 11), 30, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	_text("GAMES NEARBY", Vector2(vs.x / 2, vs.y * 0.53 - 14), 18, Color(1, 1, 1, 0.7), HORIZONTAL_ALIGNMENT_CENTER)
+	var ips: Array = net.found_games.keys() if net else []
+	if ips.is_empty():
+		var dots := ".".repeat(1 + int(Time.get_ticks_msec() / 500.0) % 3)
+		_text("Looking for games on this network" + dots, Vector2(vs.x / 2, vs.y * 0.53 + 34), 20,
+			Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_CENTER)
+		var mine := Net.local_addresses()
+		var where := "Not on Wi-Fi or a hotspot" if mine.is_empty() else "This phone: " + ", ".join(mine)
+		_text(where, Vector2(vs.x / 2, vs.y * 0.53 + 64), 15, Color(1, 1, 1, 0.45), HORIZONTAL_ALIGNMENT_CENTER)
+	for k in mini(ips.size(), 4):
+		var g: Dictionary = net.found_games[ips[k]]
+		var row: Rect2 = r.games[k]
+		draw_rect(row, Color(1, 1, 1, 0.12))
+		draw_rect(row, Color(1, 1, 1, 0.4), false, 2.0)
+		_text("%s   ·   %d player%s   ·   %s" % [g.name, g.players, "" if g.players == 1 else "s", g.map],
+			row.position + Vector2(18, 35), 20, WHITE)
+		_text("JOIN", row.position + Vector2(row.size.x - 18, 35), 22, Color(0.5, 1.0, 0.6), HORIZONTAL_ALIGNMENT_RIGHT)
+	if net and net.status != "":
+		_text(net.status, Vector2(vs.x / 2, vs.y - 50), 20, Color(1.0, 0.8, 0.4), HORIZONTAL_ALIGNMENT_CENTER)
+	_draw_back(r.back, "BACK")
+
+
+func _draw_back(rect: Rect2, label: String) -> void:
+	draw_rect(rect, Color(1, 1, 1, 0.15))
+	draw_rect(rect, Color(1, 1, 1, 0.4), false, 2.0)
+	_text(label, rect.get_center() + Vector2(0, 9), 24, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+func _lobby_rects(vs: Vector2) -> Dictionary:
+	var x := vs.x / 2 + 20
+	var y := vs.y * 0.26
+	return {
+		"players": Rect2(Vector2(vs.x / 2 - 420, y), Vector2(400, 8 * 38 + 16)),
+		"mode": Rect2(Vector2(x, y), Vector2(400, 58)),
+		"map": Rect2(Vector2(x, y + 70), Vector2(400, 58)),
+		"bots": Rect2(Vector2(x, y + 140), Vector2(400, 58)),
+		"start": Rect2(Vector2(x, y + 222), Vector2(400, 72)),
+		"leave": Rect2(Vector2(40, vs.y - 90), Vector2(200, 60)),
+	}
+
+
+func _lobby_input(pos: Vector2) -> void:
+	var net := Net.instance
+	var r := _lobby_rects(get_viewport_rect().size)
+	if r.leave.has_point(pos):
+		net.leave()
+		_menu_page = "friends"
+		net.start_scan()
+		return
+	if not Net.is_host():
+		return
+	if r.mode.has_point(pos):
+		net.set_team_mode("versus" if net.team_mode == "together" else "together")
+	elif r.map.has_point(pos):
+		var i := Arena.MAP_ORDER.find(net.lobby_map)
+		net.set_lobby_options(Arena.MAP_ORDER[(i + 1) % Arena.MAP_ORDER.size()], net.lobby_difficulty)
+	elif r.bots.has_point(pos):
+		net.set_lobby_options(net.lobby_map, (net.lobby_difficulty + 1) % 3)
+	elif r.start.has_point(pos):
+		GameSettings.save_settings()
+		net.start_match(match_node.kill_target)
+
+
+func _draw_lobby(vs: Vector2) -> void:
+	var net := Net.instance
+	var host := Net.is_host()
+	_text("LOBBY", Vector2(vs.x / 2, vs.y * 0.12), 46, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	var sub := ""
+	if net.connecting:
+		sub = "Joining..."
+	elif host:
+		var mine := Net.local_addresses()
+		sub = "Friends on the same Wi-Fi or hotspot will see this game" + ("" if mine.is_empty() else "  (" + ", ".join(mine) + ")")
+	else:
+		sub = "Waiting for the host to start..."
+	_text(sub, Vector2(vs.x / 2, vs.y * 0.12 + 36), 17, Color(1, 1, 1, 0.75), HORIZONTAL_ALIGNMENT_CENTER)
+	var r := _lobby_rects(vs)
+	var pr: Rect2 = r.players
+	draw_rect(pr, Color(1, 1, 1, 0.08))
+	var y := pr.position.y + 36
+	var ids: Array = net.players.keys()
+	ids.sort()
+	for id in ids:
+		var who: String = net.players[id].name
+		if id == net.my_id():
+			who += "  (you)"
+		_text(who, Vector2(pr.position.x + 20, y), 22, Color(1.0, 0.9, 0.5) if id == net.my_id() else WHITE)
+		y += 38
+	_text("%d / %d players" % [ids.size(), Net.MAX_PLAYERS], Vector2(pr.end.x - 16, pr.position.y - 10), 15,
+		Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_RIGHT)
+	var rows := [
+		[r.mode, "TEAMS", "Friends together vs bots" if net.team_mode == "together" else "Friends split into two teams"],
+		[r.map, "MAP", Arena.MAPS.get(net.lobby_map, Arena.MAPS.warehouse).name],
+		[r.bots, "BOTS", BotProfiles.DIFFICULTY_NAMES[clampi(net.lobby_difficulty, 0, 2)]],
+	]
+	for row in rows:
+		var rect: Rect2 = row[0]
+		draw_rect(rect, Color(1, 1, 1, 0.12 if host else 0.06))
+		draw_rect(rect, Color(1, 1, 1, 0.4 if host else 0.2), false, 2.0)
+		_text(row[1], rect.position + Vector2(14, 22), 13, Color(1, 1, 1, 0.6))
+		_text(row[2] + ("  >" if host else ""), rect.position + Vector2(14, 48), 21, WHITE)
+	if host:
+		draw_rect(r.start, Color(0.25, 0.75, 0.4, 0.9))
+		_text("START", r.start.get_center() + Vector2(0, 12), 34, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	_draw_back(r.leave, "LEAVE")

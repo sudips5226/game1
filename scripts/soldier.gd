@@ -721,6 +721,12 @@ func _die(killer: Soldier, headshot: bool) -> void:
 	died.emit(self, killer, headshot)
 
 
+## Joining phone: the host says this soldier died.
+func net_die(killer: Soldier, headshot: bool) -> void:
+	if alive:
+		_die(killer, headshot)
+
+
 func respawn(pos: Vector3, yaw: float) -> void:
 	global_position = pos
 	aim_yaw = yaw
@@ -820,7 +826,7 @@ func throw_grenade_velocity(vel: Vector3) -> void:
 
 ## Dying with the pin pulled drops the grenade at your feet.
 func _drop_cooked_grenade() -> void:
-	if cooking and nade_type == "frag":
+	if cooking and nade_type == "frag" and simulated_here():
 		throw_grenade_velocity(Vector3(0, 0.5, 0))
 	cooking = false
 
@@ -873,7 +879,12 @@ func apply_net_state(pos: Vector3, vel: Vector3, yaw: float, pitch: float, flags
 ## Packs the stance flags for the network (see apply_net_state).
 func net_flags() -> int:
 	return int(crouching) | int(prone) << 1 | int(sprinting) << 2 | int(aiming) << 3 \
-		| int(reloading) << 4 | int(vaulting) << 5 | int(cooking) << 6
+		| int(reloading) << 4 | int(vaulting) << 5 | int(cooking) << 6 | int(alive) << 7
+
+
+## Seconds since this soldier died (0 while alive).
+func dead_seconds() -> float:
+	return 0.0 if alive else _dead_time
 
 
 func _puppet_step(delta: float) -> void:

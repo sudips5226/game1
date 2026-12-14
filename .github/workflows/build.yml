@@ -58,6 +58,20 @@ jobs:
             fi
           done
 
+      - name: Play a match over the network (host + friend on one computer)
+        run: |
+          timeout 200 ./godot --headless --fixed-fps 60 --path . --script res://tests/net_test.gd \
+            -- --host --autoplay --kills=12 > host.log 2>&1 &
+          sleep 4
+          timeout 200 ./godot --headless --fixed-fps 60 --path . --script res://tests/net_test.gd \
+            -- --join=127.0.0.1 --autoplay > friend.log 2>&1 || true
+          wait || true
+          echo "--- host ---"; grep -v "^   at:" host.log | tail -25
+          echo "--- friend ---"; grep -v "^   at:" friend.log | tail -25
+          if grep -E "SCRIPT ERROR" host.log friend.log; then echo "::error::Script errors"; exit 1; fi
+          grep -q "^PASS" host.log && grep -q "^PASS" friend.log
+          [ "$(grep '^FINAL' host.log)" = "$(grep '^FINAL' friend.log)" ] || { echo "::error::Scores differ"; exit 1; }
+
   # Exports the Xcode project with Godot and builds an unsigned .ipa for Sideloadly.
   ios:
     needs: test
