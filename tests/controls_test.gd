@@ -282,7 +282,23 @@ func _physics_process(_delta: float) -> bool:
 		tap("nade_type")
 	if frame == 1064:
 		check(player.nade_type != "frag", "TYPE changes grenade (%s)" % player.nade_type)
-	if frame == 1070:
+	if frame == 1066:
+		# the menu screens for playing with friends draw without errors
+		main.hud.show_menu(1)
+		main.hud._open_friends()
+	if frame == 1072:
+		check(main.hud._menu_page == "friends" and Net.instance != null, "PLAY WITH FRIENDS opens the friends screen")
+		check(Net.instance.host(), "hosting a game works")
+		main.hud.open_lobby()
+	if frame == 1078:
+		check(main.hud._menu_page == "lobby" and Net.is_host() and Net.instance.players.size() == 1, "the lobby shows the host")
+		Net.instance.set_team_mode("versus")
+		check(Net.instance.team_mode == "versus", "the host can split the teams")
+		Net.instance.leave()
+	if frame == 1084:
+		check(main.hud._menu_page == "friends" and not Net.online(), "leaving goes back to the friends screen")
+		Net.instance.stop_scan()
+	if frame == 1090:
 		GameSettings.tuning.clear()
 		GameSettings.layout.clear()
 		GameSettings.save_settings()   # leave no test layout behind

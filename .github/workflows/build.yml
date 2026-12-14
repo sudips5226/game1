@@ -43,6 +43,7 @@ jobs:
       - name: Press every touch button
         run: |
           ./godot --headless --fixed-fps 60 --path . --script res://tests/controls_test.gd -- --difficulty=0 --touch-ui 2>&1 | tee controls.log
+          if grep -E "SCRIPT ERROR" controls.log; then echo "::error::Script errors"; exit 1; fi
           grep -q "^PASS" controls.log
 
       - name: Play bot-only matches
