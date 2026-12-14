@@ -38,6 +38,8 @@ const SPRINT_PUSH := 1.25                # push the stick this far up (x its rad
 const STICK_DEADZONE := 0.12
 const WALK_PUSH := 0.55                  # pushes lighter than this walk
 const WALK_SPEED := 0.4                  # walking pace as a fraction of running
+const CAM_RADIUS := 0.2                  # how much room the camera keeps from walls
+const CAM_HIDE_BODY := 0.6               # camera pushed closer than this to the head: hide own body
 
 var soldier: Soldier
 var match_node: Match
@@ -70,12 +72,15 @@ func setup(p_soldier: Soldier, p_match: Match) -> void:
 	pivot = Node3D.new()
 	pivot.position = Vector3(0, Soldier.EYE_HEIGHT, 0)
 	soldier.add_child(pivot)
+	# The arm starts inside the soldier's head (always clear of walls) and reaches out to the
+	# over-the-shoulder spot, so a wall at your side or behind you pulls the camera in instead
+	# of letting it end up inside or behind the wall.
 	spring = SpringArm3D.new()
-	spring.position = Vector3(0.8, 0.35, 0)
-	spring.spring_length = 3.6
+	spring.spring_length = 3.0
 	spring.collision_mask = 1
+	spring.margin = 0.05
 	var sphere := SphereShape3D.new()
-	sphere.radius = 0.2
+	sphere.radius = CAM_RADIUS
 	spring.shape = sphere
 	spring.add_excluded_object(soldier.get_rid())
 	pivot.add_child(spring)
@@ -378,15 +383,50 @@ func _update_camera_offset() -> void:
 	var dt := get_physics_process_delta_time()
 	_ads_blend = move_toward(_ads_blend, 1.0 if soldier.aiming and soldier.alive else 0.0, dt / 0.15)
 	var side := lerpf(GameSettings.tune("cam_side"), 0.0, _ads_blend)
-	pivot.position = Vector3(soldier.lean * Soldier.LEAN_SHIFT, soldier.eye_height(), 0)
-	spring.position.x = side if soldier.lean >= -0.2 else lerpf(side, -side, clampf(-soldier.lean, 0.0, 1.0))
-	spring.position.y = lerpf(GameSettings.tune("cam_height"), 0.02, _ads_blend)
-	spring.spring_length = lerpf(GameSettings.tune("cam_distance"), 0.0, _ads_blend)
+	pivot.position = Vector3(_safe_lean_shift(), soldier.eye_height(), 0)
+	var offset := Vector3(
+		side if soldier.lean >= -0.2 else lerpf(side, -side, clampf(-soldier.lean, 0.0, 1.0)),
+		lerpf(GameSettings.tune("cam_height"), 0.02, _ads_blend),
+		lerpf(GameSettings.tune("cam_distance"), 0.0, _ads_blend))
+	_point_spring_at(offset)
 	camera.fov = GameSettings.tune("fov") * _zoom_factor()
-	soldier.set_body_visible(_ads_blend < 0.6)
+	# up against a wall the camera slides in to your head: hide the body so you see past it, not into it
+	var squeezed := spring.get_hit_length() < CAM_HIDE_BODY and offset.length() > CAM_HIDE_BODY
+	soldier.set_body_visible(_ads_blend < 0.6 and not squeezed)
 	soldier.move_speed = GameSettings.tune("run_speed")
 	soldier.accel_time = GameSettings.tune("accel_time")
 	soldier.stop_time = GameSettings.tune("stop_time")
+
+
+## Aims the spring arm from the head towards the wanted camera spot (in the pivot's frame:
+## x right, y up, z back). The arm stops short of anything in the way; the camera itself keeps
+## looking where the pivot looks, not along the arm.
+func _point_spring_at(offset: Vector3) -> void:
+	var length := offset.length()
+	spring.spring_length = length
+	if length > 0.001:
+		var dir := offset / length
+		var up := Vector3.UP if absf(dir.y) < 0.95 else Vector3.BACK
+		spring.basis = Basis.looking_at(-dir, up)   # the arm reaches out along its +Z
+	camera.global_basis = pivot.global_basis
+
+
+## How far the view slides sideways when peeking, cut short by a wall at that side
+## so the camera never starts inside it.
+func _safe_lean_shift() -> float:
+	var shift := soldier.lean * Soldier.LEAN_SHIFT
+	if absf(shift) < 0.01 or not soldier.is_inside_tree():
+		return shift
+	var head := soldier.global_position + Vector3(0, soldier.eye_height(), 0)
+	var side_dir := soldier.global_basis.x.normalized() * signf(shift)
+	var clearance := CAM_RADIUS + 0.05
+	var query := PhysicsRayQueryParameters3D.create(head, head + side_dir * (absf(shift) + clearance),
+		1, [soldier.get_rid()])
+	var hit := soldier.get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return shift
+	var room := maxf(0.0, head.distance_to(hit["position"]) - clearance)
+	return signf(shift) * minf(absf(shift), room)
 
 
 ## Ray from the camera through the crosshair: where the bullets should go.
