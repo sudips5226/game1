@@ -25,6 +25,8 @@ const ANSWER := "WAREHOUSE!"
 enum Mode { OFFLINE, HOST, CLIENT }
 
 static var instance: Net
+## Print connection events (used by the network test).
+static var verbose := false
 
 signal lobby_changed
 signal games_changed
@@ -95,7 +97,9 @@ func my_id() -> int:
 func host() -> bool:
 	leave()
 	var peer := ENetMultiplayerPeer.new()
-	if peer.create_server(GAME_PORT, MAX_PLAYERS - 1) != OK:
+	var err := peer.create_server(GAME_PORT, MAX_PLAYERS - 1)
+	_log("hosting on port %d: %s" % [GAME_PORT, error_string(err)])
+	if err != OK:
 		status = "Couldn't start a game on this phone"
 		return false
 	multiplayer.multiplayer_peer = peer
@@ -114,7 +118,9 @@ func host() -> bool:
 func join(ip: String) -> void:
 	leave()
 	var peer := ENetMultiplayerPeer.new()
-	if peer.create_client(ip, GAME_PORT) != OK:
+	var err := peer.create_client(ip, GAME_PORT)
+	_log("joining %s: %s" % [ip, error_string(err)])
+	if err != OK:
 		status = "Couldn't reach that game"
 		lobby_changed.emit()
 		return
@@ -146,7 +152,13 @@ func leave() -> void:
 	Grenade.on_detonate = Callable()
 
 
+func _log(msg: String) -> void:
+	if verbose:
+		print("[net %.1f] %s" % [_clock, msg])
+
+
 func _on_peer_connected(id: int) -> void:
+	_log("peer connected: %d" % id)
 	if mode != Mode.HOST:
 		return
 	if in_match or players.size() >= MAX_PLAYERS:
@@ -154,6 +166,7 @@ func _on_peer_connected(id: int) -> void:
 
 
 func _on_peer_disconnected(id: int) -> void:
+	_log("peer disconnected: %d" % id)
 	if mode != Mode.HOST:
 		return
 	players.erase(id)
@@ -164,18 +177,21 @@ func _on_peer_disconnected(id: int) -> void:
 
 
 func _on_connected() -> void:
+	_log("connected to host as %d" % multiplayer.get_unique_id())
 	connecting = false
 	status = ""
 	_rpc_hello.rpc_id(1)
 
 
 func _on_connect_failed() -> void:
+	_log("connection failed")
 	leave()
 	status = "Couldn't connect to that game"
 	lobby_changed.emit()
 
 
 func _on_server_gone() -> void:
+	_log("host disconnected")
 	var was_playing := in_match or main != null
 	leave()
 	status = "The host left the game"
@@ -190,6 +206,7 @@ func _rpc_hello() -> void:
 	if mode != Mode.HOST:
 		return
 	var id := multiplayer.get_remote_sender_id()
+	_log("hello from %d" % id)
 	var n := 2
 	var taken := players.values().map(func(p): return p.name)
 	while "Player %d" % n in taken:
@@ -264,6 +281,7 @@ func start_match(kills := 30) -> void:
 
 @rpc("authority", "reliable")
 func _rpc_start(p_config: Dictionary) -> void:
+	_log("host started the match")
 	config = p_config
 	_begin_scene()
 
@@ -309,6 +327,7 @@ func _try_begin() -> void:
 	if not all_ready and _clock - _waiting_since < 8.0:
 		return
 	_waiting_since = -1.0
+	_log("everyone ready: go (%d players)" % players.size())
 	_rpc_begin.rpc()
 	main.begin_net_match()
 

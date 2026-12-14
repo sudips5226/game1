@@ -4,11 +4,12 @@ extends SceneTree
 ## Both soldiers are played by bots (--autoplay).
 ##
 ## Start the host first, then the friend:
-##   godot --headless --fixed-fps 60 --path . --script res://tests/net_test.gd -- --host --autoplay --kills=12
-##   godot --headless --fixed-fps 60 --path . --script res://tests/net_test.gd -- --join=127.0.0.1 --autoplay
+##   godot --headless --path . --script res://tests/net_test.gd -- --host --autoplay --kills=12
+##   godot --headless --path . --script res://tests/net_test.gd -- --join=127.0.0.1 --autoplay
+## Runs in real time (no --fixed-fps), so network timing is like on real phones.
 ## Each prints "FINAL <blue>-<orange>" and PASS; the build checks that both saw the same result.
 
-const TIMEOUT_FRAMES := 60 * 60 * 7   # 7 minutes of game time
+const TIMEOUT_MS := 170000            # wall-clock time limit
 
 var is_host := false
 var join_ip := "127.0.0.1"
@@ -22,13 +23,13 @@ var ended := false
 var end_frame := -1
 var start_pos := {}
 var max_travel := {}
-var join_frame := 30
+var next_try_ms := 1000
 var tries := 0
 var found_by_search := false
 
 
 func _initialize() -> void:
-	Engine.max_fps = 180     # both copies run at the same pace (3x real time)
+	Net.verbose = true
 	for arg in OS.get_cmdline_user_args():
 		if arg == "--host":
 			is_host = true
@@ -49,7 +50,7 @@ func _physics_process(_delta: float) -> bool:
 			print("hosting")
 		else:
 			net.start_scan()
-	if not failures.is_empty() or frames > TIMEOUT_FRAMES:
+	if not failures.is_empty() or Time.get_ticks_msec() > TIMEOUT_MS:
 		return _finish()
 	if is_host:
 		_host_step()
@@ -72,7 +73,7 @@ func _physics_process(_delta: float) -> bool:
 		if end_frame < 0:
 			end_frame = frames
 		# the host waits a moment so its last messages reach the friend
-		if not is_host or frames - end_frame > 120:
+		if not is_host or frames - end_frame > 180:
 			return _finish()
 	return false
 
@@ -89,24 +90,24 @@ func _client_step() -> void:
 	if not net.found_games.is_empty() and not found_by_search:
 		found_by_search = true
 		print("found by searching: %s" % str(net.found_games.keys()))
-	if frames == join_frame and not Net.online():
-		tries += 1
-		if tries > 12:
-			failures.append("couldn't connect to the host")
-			return
-		# join a game found by searching if there is one, otherwise the given address
-		var ip: String = net.found_games.keys()[0] if found_by_search else join_ip
-		print("joining %s (try %d)" % [ip, tries])
-		net.join(ip)
-		join_frame = frames + 90
-	elif frames == join_frame and net.players.size() < 2:
-		join_frame = frames + 90   # still connecting
+	var now := Time.get_ticks_msec()
+	if Net.online() or now < next_try_ms:
+		return
+	tries += 1
+	if tries > 20:
+		failures.append("couldn't connect to the host")
+		return
+	# join a game found by searching if there is one, otherwise the given address
+	var ip: String = net.found_games.keys()[0] if found_by_search else join_ip
+	print("joining %s (try %d, %.1f s)" % [ip, tries, now / 1000.0])
+	net.join(ip)
+	next_try_ms = now + 2000
 
 
 func _finish() -> bool:
 	var main = current_scene
-	if frames > TIMEOUT_FRAMES:
-		failures.append("timed out")
+	if Time.get_ticks_msec() > TIMEOUT_MS:
+		failures.append("timed out after %.0f s" % (Time.get_ticks_msec() / 1000.0))
 	if main == null or main.get("match_node") == null:
 		failures.append("the match never started")
 	else:
