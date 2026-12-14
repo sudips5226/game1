@@ -15,6 +15,7 @@ var respawns_seen := 0
 var start_positions := {}
 var max_travel := {}
 var ended := false
+var grenades := 0
 var failures: Array[String] = []
 
 
@@ -33,6 +34,7 @@ func _hook() -> void:
 	m.kill_feed.connect(func(_k, _v, _h): kills += 1)
 	for s in m.soldiers:
 		s.shot_fired.connect(func(_s): shots += 1)
+		s.grenade_thrown.connect(func(_s, _k, _p, _v, _f): grenades += 1)
 		start_positions[s] = s.global_position
 		max_travel[s] = 0.0
 
@@ -61,7 +63,8 @@ func _finish() -> void:
 	print("--- simulation report ---")
 	print("game time: %.1f s, frames: %d" % [GameClock.now, frames])
 	print("navmesh polygons: %d, cover points: %d" % [nav_polys, main.arena.cover_points.size()])
-	print("shots: %d, kills: %d, score: %d - %d, winner: %d" % [shots, kills, m.scores[0], m.scores[1], m.winner])
+	print("map: %s, shots: %d, grenades: %d, kills: %d, score: %d - %d, winner: %d" % [main.arena.map_id, shots, grenades,
+		kills, m.scores[0], m.scores[1], m.winner])
 	var movers := 0
 	for s in m.soldiers:
 		if max_travel[s] > 8.0:
@@ -69,8 +72,8 @@ func _finish() -> void:
 	print("soldiers that moved more than 8 m: %d / %d" % [movers, m.soldiers.size()])
 	for s in m.soldiers:
 		var b: BotBrain = m.brains[s]
-		print("BOT %s team=%d skill=%.2f style=%s kills=%d deaths=%d" % [s.display_name, s.team, b.skill,
-			BotProfiles.STYLE_NAMES[b.style], m.kills.get(s, 0), m.deaths.get(s, 0)])
+		print("BOT %s team=%d skill=%.2f style=%s guns=%s kills=%d deaths=%d" % [s.display_name, s.team, b.skill,
+			BotProfiles.STYLE_NAMES[b.style], "/".join(s.loadout), m.kills.get(s, 0), m.deaths.get(s, 0)])
 
 	if nav_polys < 20:
 		failures.append("navigation mesh is missing or tiny")

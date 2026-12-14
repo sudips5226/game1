@@ -45,9 +45,10 @@ var burst_left := 0.0
 var pause_left := 0.0
 var hold_left := 0.0
 var crouch_in_fight := false      # some bots crouch while shooting, like real players
-var preferred_slot := 0           # 0 rifle, 1 shotgun
+var preferred_slot := 0           # which of its two guns it starts with
 var prone_in_fight := false       # holders sometimes drop prone for long-range fights
 var flank_point = null           # side point a flanker visits before the real target
+var nade_cooldown := 8.0          # seconds until it may throw another grenade
 
 # Set by the play style
 var cover_health := 45.0         # falls back to cover below this health
@@ -75,14 +76,11 @@ func setup(p_soldier: Soldier, p_match: Node, p_arena: Arena) -> void:
 func apply_profile(profile: Dictionary) -> void:
 	skill = profile.skill
 	style = profile.style
-	# close-range styles often carry the shotgun
-	var shotgun_chance := 0.0
-	match style:
-		BotProfiles.Style.RUSHER:
-			shotgun_chance = 0.7
-		BotProfiles.Style.FLANKER:
-			shotgun_chance = 0.4
-	preferred_slot = 1 if randf() < shotgun_chance else 0
+	# each style likes different guns: rushers go close-range, holders often snipe
+	soldier.loadout = _pick_loadout()
+	preferred_slot = 0
+	if style == BotProfiles.Style.RUSHER and randf() < 0.5:
+		preferred_slot = 1
 	# beginners spray wide, sharp bots are tight
 	soldier.extra_spread_deg = lerpf(6.0, 2.4, BotProfiles.skill_fraction(skill))
 	match style:
@@ -116,14 +114,45 @@ var _style_push := 22.0
 var _style_back := 5.0
 
 
-## Shotgun bots get in close; rifle bots keep their style's distances.
+func _pick_loadout() -> Array:
+	var r := randf()
+	match style:
+		BotProfiles.Style.RUSHER:
+			return ["smg", "shotgun"] if r < 0.5 else (["akm", "shotgun"] if r < 0.8 else ["rifle", "shotgun"])
+		BotProfiles.Style.HOLDER:
+			return ["sniper", "smg"] if r < 0.5 else ["rifle", "shotgun"]
+		BotProfiles.Style.FLANKER:
+			return ["akm", "smg"] if r < 0.45 else (["smg", "shotgun"] if r < 0.75 else ["rifle", "shotgun"])
+	return ["rifle", "sniper"] if r < 0.35 else (["akm", "shotgun"] if r < 0.6 else ["rifle", "shotgun"])
+
+
+## Shotgun and SMG bots get in close, snipers hang back; rifles keep their style's distances.
 func _apply_weapon_ranges() -> void:
-	if soldier.weapon_id() == "shotgun":
-		push_distance = minf(_style_push, 7.0)
-		back_off_distance = 2.0
-	else:
-		push_distance = _style_push
-		back_off_distance = _style_back
+	match soldier.weapon_id():
+		"shotgun":
+			push_distance = minf(_style_push, 7.0)
+			back_off_distance = 2.0
+		"smg":
+			push_distance = minf(_style_push, 12.0)
+			back_off_distance = 3.0
+		"sniper":
+			push_distance = 1000.0
+			back_off_distance = maxf(_style_back, 12.0)
+		_:
+			push_distance = _style_push
+			back_off_distance = _style_back
+
+
+## Scope in at these distances and beyond.
+func _scope_distance() -> float:
+	match soldier.weapon_id():
+		"shotgun":
+			return 1000.0
+		"smg":
+			return 16.0
+		"sniper":
+			return 5.0
+	return 12.0
 
 
 func on_respawn() -> void:
@@ -171,9 +200,12 @@ func _physics_process(delta: float) -> void:
 		think_left = THINK_INTERVAL
 		_think()
 
-	# scope in for rifle fights at range
-	soldier.aiming = state == State.ENGAGE and target != null and soldier.weapon_id() == "rifle" \
-		and target.global_position.distance_to(soldier.global_position) > 12.0
+	if _avoid_grenades():
+		return
+
+	# scope in for fights at range
+	soldier.aiming = state == State.ENGAGE and target != null \
+		and target.global_position.distance_to(soldier.global_position) > _scope_distance()
 	# stance: crouch only while fighting at range, sprint only when moving between spots
 	var fight_dist := target.global_position.distance_to(soldier.global_position) if target != null else 0.0
 	soldier.prone = state == State.ENGAGE and prone_in_fight and target != null and fight_dist > 14.0
@@ -202,6 +234,7 @@ func _nav_ready() -> bool:
 # --- perception and decisions -----------------------------------------------
 
 func _think() -> void:
+	nade_cooldown -= THINK_INTERVAL
 	var seen := _find_visible_enemy()
 	if seen:
 		if seen != target or not target_visible:
@@ -231,6 +264,7 @@ func _think() -> void:
 					_pick_roam_target()
 			elif hurt and _try_take_cover():
 				state = State.COVER
+				_maybe_smoke()
 		State.COVER:
 			pass  # handled in _do_cover
 		_:
@@ -243,6 +277,8 @@ func _think() -> void:
 
 
 func _find_visible_enemy() -> Soldier:
+	if soldier.is_blind():
+		return null   # flashbanged
 	var best: Soldier = null
 	var best_score := INF
 	var my_pos := soldier.global_position
@@ -319,7 +355,9 @@ func _do_engage(delta: float) -> void:
 	if style == BotProfiles.Style.HOLDER:
 		side *= 0.5              # holders stay near their spot
 		wish = side * 0.4
-	if dist > push_distance:
+	if soldier.is_blind():
+		wish = -flat * 0.5 + side * 0.4   # can't see: back off
+	elif dist > push_distance:
 		wish += flat * 0.7       # close the distance
 	elif dist < back_off_distance:
 		wish -= flat * 0.5       # back off a little
@@ -372,11 +410,13 @@ func _do_cover(delta: float) -> void:
 
 
 func _start_chase() -> void:
+	_maybe_throw_at_last_known()
 	flank_point = null
 	if style == BotProfiles.Style.FLANKER:
 		# swing out to the side lane nearest the enemy before closing in
 		var side := 1.0 if last_known_pos.x >= soldier.global_position.x else -1.0
-		var p := Vector3(clampf(last_known_pos.x + side * 8.0, -16.0, 16.0), 0.0, last_known_pos.z)
+		var lim := arena.half_x - 4.0
+		var p := Vector3(clampf(last_known_pos.x + side * 8.0, -lim, lim), 0.0, last_known_pos.z)
 		if p.distance_to(soldier.global_position) > 6.0:
 			flank_point = p
 	_go_to(flank_point if flank_point is Vector3 else last_known_pos)
@@ -511,3 +551,70 @@ func _check_stuck(delta: float) -> void:
 	if moved < 0.4 and soldier.wish_dir.length() > 0.3 and state != State.ENGAGE:
 		state = State.ROAM
 		_pick_roam_target()
+
+
+# --- grenades -----------------------------------------------------------------
+
+## Lost sight of someone who's probably hiding: sometimes lob a frag (or a flash before rushing in).
+func _maybe_throw_at_last_known() -> void:
+	if nade_cooldown > 0.0 or GameClock.now - last_known_time > 3.0:
+		return
+	var d := last_known_pos.distance_to(soldier.global_position)
+	if d < 7.0 or d > 24.0:
+		return
+	var chance := 0.35 if style == BotProfiles.Style.RUSHER else 0.22
+	if randf() > chance:
+		return
+	var kind := "frag"
+	if style == BotProfiles.Style.RUSHER and d < 16.0 and soldier.nades.get("flash", 0) > 0 and randf() < 0.5:
+		kind = "flash"
+	if soldier.nades.get(kind, 0) <= 0:
+		return
+	var miss := 1.5 / skill
+	_throw(kind, last_known_pos + Vector3(randf_range(-miss, miss), 0.2, randf_range(-miss, miss)))
+
+
+## Hurt and falling back: careful players and holders pop smoke between themselves and the enemy.
+func _maybe_smoke() -> void:
+	if target == null or soldier.nades.get("smoke", 0) <= 0 or nade_cooldown > 0.0:
+		return
+	if style not in [BotProfiles.Style.CAREFUL, BotProfiles.Style.HOLDER] or randf() > 0.4:
+		return
+	var p := soldier.global_position.lerp(target.global_position, 0.3)
+	_throw("smoke", Vector3(p.x, 0.2, p.z))
+
+
+func _throw(kind: String, at: Vector3) -> void:
+	var before: String = soldier.nade_type
+	soldier.nade_type = kind
+	if not soldier.start_grenade():
+		soldier.nade_type = before
+		return
+	_turn_towards(at, 10.0)
+	soldier.throw_grenade_velocity(Grenade.velocity_to_hit(soldier.throw_origin(), at))
+	if soldier.nades.get(before, 0) > 0:
+		soldier.nade_type = before
+	nade_cooldown = randf_range(10.0, 18.0)
+
+
+## A live frag close by: run away from it. Returns true while fleeing.
+func _avoid_grenades() -> bool:
+	var me := soldier.global_position
+	var danger: Grenade = null
+	for g in Grenade.live:
+		if is_instance_valid(g) and g.fuse_left < 2.8 and g.global_position.distance_to(me) < 6.0:
+			danger = g
+			break
+	if danger == null:
+		return false
+	var away: Vector3 = me - danger.global_position
+	away.y = 0.0
+	if away.length() < 0.1:
+		away = Vector3(randf_range(-1, 1), 0, randf_range(-1, 1))
+	soldier.wish_dir = away.normalized()
+	soldier.sprinting = true
+	soldier.crouching = false
+	soldier.prone = false
+	soldier.aiming = false
+	soldier.trigger_held = false
+	return true

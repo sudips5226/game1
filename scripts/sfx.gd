@@ -19,6 +19,47 @@ const KILL := preload("res://assets/sounds/kill.wav")
 const HEADSHOT := preload("res://assets/sounds/headshot.wav")
 const HURT := preload("res://assets/sounds/hurt.wav")
 const SWITCH := preload("res://assets/sounds/switch.wav")
+const AKM := [preload("res://assets/sounds/akm_0.wav"), preload("res://assets/sounds/akm_1.wav"),
+	preload("res://assets/sounds/akm_2.wav")]
+const SMG := [preload("res://assets/sounds/smg_0.wav"), preload("res://assets/sounds/smg_1.wav"),
+	preload("res://assets/sounds/smg_2.wav")]
+const SNIPER := preload("res://assets/sounds/sniper.wav")
+const EXPLOSION := preload("res://assets/sounds/explosion.wav")
+const FLASHBANG := preload("res://assets/sounds/flashbang.wav")
+const EARS := preload("res://assets/sounds/ears.wav")
+const SMOKE := preload("res://assets/sounds/smoke.wav")
+const PIN := preload("res://assets/sounds/pin.wav")
+const BOUNCE := preload("res://assets/sounds/bounce.wav")
+
+## Gunshot sound for each weapon (a random variant when there are several).
+static func gunshot(id: String) -> AudioStream:
+	match id:
+		"shotgun":
+			return SHOTGUN
+		"sniper":
+			return SNIPER
+		"akm":
+			return AKM[randi() % AKM.size()]
+		"smg":
+			return SMG[randi() % SMG.size()]
+	return RIFLE[randi() % RIFLE.size()]
+
+
+## A one-off 3D sound at a spot in the world (explosions, bounces). Frees itself when done.
+static func play_at(parent: Node, pos: Vector3, stream: AudioStream, volume_db := 0.0, max_distance := GUN_RANGE) -> void:
+	if parent == null or not parent.is_inside_tree():
+		return
+	var p := AudioStreamPlayer3D.new()
+	p.stream = stream
+	p.volume_db = volume_db
+	p.max_distance = max_distance
+	p.unit_size = 10.0
+	p.attenuation_filter_cutoff_hz = 3500.0
+	p.attenuation_filter_db = -18.0
+	parent.add_child(p)
+	p.global_position = pos
+	p.finished.connect(p.queue_free)
+	p.play()
 
 ## How far away each kind of sound can be heard (metres). Also used for the on-screen sound markers.
 const GUN_RANGE := 70.0

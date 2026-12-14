@@ -24,6 +24,8 @@ const DEFAULTS := {
 	"swap": {"pos": Vector2(470, 668), "r": 38.0, "label": "SWAP"},
 	"prone": {"pos": Vector2(1030, 170), "r": 40.0, "label": "PRONE"},
 	"eye": {"pos": Vector2(1209, 64), "r": 36.0, "label": "EYE"},
+	"grenade": {"pos": Vector2(1196, 630), "r": 42.0, "label": "NADE"},
+	"nade_type": {"pos": Vector2(1098, 674), "r": 28.0, "label": "TYPE"},
 }
 
 const MIN_SCALE := 0.6

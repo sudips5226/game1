@@ -47,10 +47,11 @@ jobs:
 
       - name: Play bot-only matches
         run: |
-          for seed in 1 2 3; do
-            echo "=== match with seed $seed ==="
+          for run in "1 warehouse" "2 warehouse" "3 yard" "4 yard"; do
+            set -- $run
+            echo "=== match with seed $1 on $2 ==="
             timeout 300 ./godot --headless --fixed-fps 60 --path . --script res://tests/sim_test.gd \
-              -- --autoplay --kills=15 --seed=$seed 2>&1 | tee sim.log
+              -- --autoplay --kills=15 --seed=$1 --map=$2 2>&1 | tee sim.log
             grep -q "^PASS" sim.log
             if grep -E "SCRIPT ERROR" sim.log; then
               echo "::error::Script errors during the match"; exit 1

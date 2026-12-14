@@ -26,7 +26,7 @@ var _sound_marks: Array = []        # [world position, kind ("shot"/"step"), tim
 var _menu_open := false
 var _menu_choice := 1
 var _settings_open := false
-var _settings_page := "main"        # "main" or "tuning"
+var _settings_page := "main"        # "main", "tuning", "graphics" or "loadout"
 
 const GEAR_POS := Vector2(56, 56)
 const GEAR_R := 30.0
@@ -55,14 +55,18 @@ func show_menu(default_difficulty: int) -> void:
 
 
 func _menu_rects(vs: Vector2) -> Dictionary:
-	var card := Vector2(minf(260.0, (vs.x - 120.0) / 3.0), 130.0)
+	var card := Vector2(minf(260.0, (vs.x - 120.0) / 3.0), 104.0)
 	var gap := 20.0
 	var total := card.x * 3 + gap * 2
+	var left := vs.x / 2 - total / 2
 	var cards: Array[Rect2] = []
+	var options: Array[Rect2] = []     # map, gun 1, gun 2
 	for i in 3:
-		cards.append(Rect2(Vector2(vs.x / 2 - total / 2 + i * (card.x + gap), vs.y * 0.42), card))
-	var play := Rect2(Vector2(vs.x / 2 - 140, vs.y * 0.42 + card.y + 40), Vector2(280, 72))
-	return {"cards": cards, "play": play}
+		options.append(Rect2(Vector2(left + i * (card.x + gap), vs.y * 0.29), Vector2(card.x, 60)))
+		cards.append(Rect2(Vector2(left + i * (card.x + gap), vs.y * 0.49), card))
+	var y := vs.y * 0.49 + card.y + 26
+	var play := Rect2(Vector2(vs.x / 2 - 140, y), Vector2(280, 70))
+	return {"cards": cards, "options": options, "play": play}
 
 
 func _menu_input(event: InputEvent) -> void:
@@ -88,8 +92,25 @@ func _menu_input(event: InputEvent) -> void:
 	for i in 3:
 		if r.cards[i].has_point(pos):
 			_menu_choice = i
+	if r.options[0].has_point(pos):
+		_next_map()
+	elif r.options[1].has_point(pos):
+		_cycle_setting("gun0")
+		GameSettings.save_settings()
+	elif r.options[2].has_point(pos):
+		_cycle_setting("gun1")
+		GameSettings.save_settings()
 	if r.play.has_point(pos):
 		_start()
+
+
+## Switching map rebuilds the scene, so the new map shows behind the menu.
+func _next_map() -> void:
+	var i := Arena.MAP_ORDER.find(GameSettings.map_id)
+	GameSettings.map_id = Arena.MAP_ORDER[(i + 1) % Arena.MAP_ORDER.size()]
+	GameSettings.difficulty = _menu_choice
+	GameSettings.save_settings()
+	get_tree().reload_current_scene()
 
 
 # --- settings screen --------------------------------------------------------
@@ -129,6 +150,18 @@ func _settings_rows() -> Array:
 			var spec: Dictionary = GameSettings.TUNING[id]
 			rows.append([spec.label, spec.fmt % GameSettings.tune(id), "tune", id])
 		return rows
+	if _settings_page == "graphics":
+		return [
+			["Frame rate", "%d fps" % GameSettings.fps, "cycle", "fps"],
+			["Show frame rate", "On" if GameSettings.show_fps else "Off", "toggle", "show_fps"],
+			["Shadows", "On" if GameSettings.shadows else "Off", "toggle", "shadows"],
+			["Camera shake", "On" if GameSettings.camera_shake else "Off", "toggle", "shake"],
+		]
+	if _settings_page == "loadout":
+		return [
+			["Gun 1 (next spawn)", Weapons.display_name(GameSettings.loadout[0]), "cycle", "gun0"],
+			["Gun 2 (next spawn)", Weapons.display_name(GameSettings.loadout[1]), "cycle", "gun1"],
+		]
 	return [
 		["Gyro aiming", "On" if GameSettings.gyro_enabled else "Off", "toggle", "gyro"],
 		["Gyro speed", "%.1f" % GameSettings.gyro_speed, "number", "gyro_speed"],
@@ -136,7 +169,35 @@ func _settings_rows() -> Array:
 		["Touch look speed", "%.1f" % GameSettings.look_speed, "number", "look_speed"],
 		["Button layout", "Edit", "action", "edit_layout"],
 		["Movement & camera", "Tune", "action", "tuning"],
+		["Graphics & feel", "Open", "action", "graphics"],
+		["Loadout", "Choose", "action", "loadout"],
 	]
+
+
+## Tap on a "cycle" row: step to the next choice.
+func _cycle_setting(id: String) -> void:
+	match id:
+		"fps":
+			var i := GameSettings.FPS_CHOICES.find(GameSettings.fps)
+			GameSettings.fps = GameSettings.FPS_CHOICES[(i + 1) % GameSettings.FPS_CHOICES.size()]
+			GameSettings.apply_display()
+		"gun0":
+			GameSettings.loadout[0] = Weapons.next_choice(GameSettings.loadout[0], GameSettings.loadout[1])
+			_loadout_changed()
+		"gun1":
+			GameSettings.loadout[1] = Weapons.next_choice(GameSettings.loadout[1], GameSettings.loadout[0])
+			_loadout_changed()
+
+
+## New guns take effect the next time you spawn (right away if you're waiting to respawn).
+func _loadout_changed() -> void:
+	if not player.alive or not match_node.started:
+		player.loadout = Weapons.sanitize(GameSettings.loadout)
+	else:
+		_pending_loadout = true
+
+
+var _pending_loadout := false
 
 
 func _settings_layout(vs: Vector2) -> Dictionary:
@@ -152,7 +213,7 @@ func _settings_layout(vs: Vector2) -> Dictionary:
 			"minus": Rect2(Vector2(x + w - 250, ry), Vector2(64, 48)),
 			"plus": Rect2(Vector2(x + w - 64, ry), Vector2(64, 48)),
 		})
-	var bottom := y + 20 + rows.size() * 56 + 10
+	var bottom := y + 20 + maxi(rows.size(), 4) * 56 + 10
 	return {
 		"rows": rows,
 		"resume": Rect2(Vector2(vs.x / 2 + 10, bottom), Vector2(220, 60)),
@@ -180,15 +241,25 @@ func _settings_input(event: InputEvent) -> void:
 		if defs[i][2] == "action" and r.value.has_point(pos):
 			if id == "edit_layout":
 				_open_editor()
-			elif id == "tuning":
-				_settings_page = "tuning"
+			elif id in ["tuning", "graphics", "loadout"]:
+				_settings_page = id
 				return
+		elif defs[i][2] == "cycle" and r.value.has_point(pos):
+			_cycle_setting(id)
 		elif defs[i][2] == "toggle" and r.value.has_point(pos):
 			match id:
 				"gyro":
 					GameSettings.gyro_enabled = not GameSettings.gyro_enabled
 				"gyro_inv":
 					GameSettings.gyro_inverted = not GameSettings.gyro_inverted
+				"show_fps":
+					GameSettings.show_fps = not GameSettings.show_fps
+				"shake":
+					GameSettings.camera_shake = not GameSettings.camera_shake
+				"shadows":
+					GameSettings.shadows = not GameSettings.shadows
+					for sun in get_tree().get_nodes_in_group("sun"):
+						sun.shadow_enabled = GameSettings.shadows
 		elif defs[i][2] == "tune":
 			var spec: Dictionary = GameSettings.TUNING[id]
 			if r.minus.has_point(pos):
@@ -207,10 +278,10 @@ func _settings_input(event: InputEvent) -> void:
 						GameSettings.gyro_speed = clampf(snappedf(GameSettings.gyro_speed + step, 0.1), 0.4, 4.0)
 					"look_speed":
 						GameSettings.look_speed = clampf(snappedf(GameSettings.look_speed + step, 0.1), 0.4, 3.0)
-	if _settings_page == "tuning":
+	if _settings_page != "main":
 		if l.resume.has_point(pos):
 			_settings_page = "main"      # BACK
-		elif l.quit.has_point(pos):
+		elif l.quit.has_point(pos) and _settings_page == "tuning":
 			GameSettings.tuning.clear()  # RESET to defaults
 		return
 	if l.resume.has_point(pos):
@@ -222,15 +293,15 @@ func _settings_input(event: InputEvent) -> void:
 
 func _draw_settings(vs: Vector2) -> void:
 	draw_rect(Rect2(Vector2.ZERO, vs), Color(0.05, 0.06, 0.08, 0.82))
-	var title := "MOVEMENT & CAMERA" if _settings_page == "tuning" else "SETTINGS"
+	var title: String = {"tuning": "MOVEMENT & CAMERA", "graphics": "GRAPHICS & FEEL", "loadout": "LOADOUT"}.get(_settings_page, "SETTINGS")
 	_text(title, Vector2(vs.x / 2, vs.y * 0.14), 36, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 	var l := _settings_layout(vs)
 	var defs := _settings_rows()
 	for i in defs.size():
 		var r: Dictionary = l.rows[i]
 		_text(defs[i][0], r.label, 24, WHITE)
-		if defs[i][2] == "action":
-			draw_rect(r.value, Color(0.3, 0.5, 0.9, 0.8))
+		if defs[i][2] == "action" or defs[i][2] == "cycle":
+			draw_rect(r.value, Color(0.3, 0.5, 0.9, 0.8) if defs[i][2] == "action" else Color(0.85, 0.55, 0.2, 0.8))
 			draw_rect(r.value, Color(1, 1, 1, 0.4), false, 2.0)
 			_text(defs[i][1], r.value.get_center() + Vector2(0, 9), 24, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 		elif defs[i][2] == "toggle":
@@ -245,11 +316,12 @@ func _draw_settings(vs: Vector2) -> void:
 			_text("-", r.minus.get_center() + Vector2(0, 11), 32, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 			_text("+", r.plus.get_center() + Vector2(0, 11), 32, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 			_text(defs[i][1], r.value.get_center() + Vector2(0, 9), 24, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
-	var tuning := _settings_page == "tuning"
+	var sub := _settings_page != "main"
 	draw_rect(l.resume, Color(0.25, 0.75, 0.4, 0.9))
-	_text("BACK" if tuning else "RESUME", l.resume.get_center() + Vector2(0, 10), 26, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
-	draw_rect(l.quit, Color(0.8, 0.25, 0.2, 0.8))
-	_text("RESET" if tuning else "QUIT MATCH", l.quit.get_center() + Vector2(0, 10), 22, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	_text("BACK" if sub else "RESUME", l.resume.get_center() + Vector2(0, 10), 26, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	if not sub or _settings_page == "tuning":
+		draw_rect(l.quit, Color(0.8, 0.25, 0.2, 0.8))
+		_text("RESET" if sub else "QUIT MATCH", l.quit.get_center() + Vector2(0, 10), 22, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 func _start() -> void:
@@ -324,7 +396,11 @@ func _draw_hurt_marks(c: Vector2) -> void:
 
 func _on_kill(killer: Soldier, victim: Soldier, headshot: bool) -> void:
 	var killer_name := killer.display_name if killer else "?"
-	var text := "%s  >  %s%s" % [killer_name, victim.display_name, "  (head)" if headshot else ""]
+	var how := Weapons.short_name(victim.last_damage_weapon) if victim.last_damage_weapon != "" else ">"
+	if killer == victim:
+		killer_name = victim.display_name
+		how = "own " + how
+	var text := "%s  [%s]  %s%s" % [killer_name, how, victim.display_name, "  (head)" if headshot else ""]
 	var color: Color = Soldier.TEAM_COLORS[killer.team] if killer else WHITE
 	_feed.push_front([text, color, KILL_FEED_TIME])
 	if _feed.size() > 4:
@@ -334,6 +410,9 @@ func _on_kill(killer: Soldier, victim: Soldier, headshot: bool) -> void:
 
 
 func _process(delta: float) -> void:
+	if _pending_loadout and not player.alive:
+		_pending_loadout = false
+		player.loadout = Weapons.sanitize(GameSettings.loadout)
 	_hitmarker = maxf(0.0, _hitmarker - delta)
 	_damage_flash = maxf(0.0, _damage_flash - delta)
 	for e in _feed:
@@ -397,6 +476,7 @@ func _draw() -> void:
 	_draw_score(size)
 	_draw_feed(size)
 	if player.alive:
+		_draw_grenade_arc()
 		_draw_sound_marks(size / 2)
 		_draw_hurt_marks(size / 2)
 		_draw_crosshair(size / 2)
@@ -409,6 +489,10 @@ func _draw() -> void:
 	if controller.touch_mode:
 		_draw_touch_controls()
 	_draw_gear()
+	if player.alive and player.blindness() > 0.0:
+		draw_rect(Rect2(Vector2.ZERO, size), Color(1, 1, 1, player.blindness()))
+	if GameSettings.show_fps:
+		_text("%d FPS" % Engine.get_frames_per_second(), Vector2(96, 64), 16, Color(1, 1, 1, 0.85))
 
 
 func _text(t: String, pos: Vector2, font_size: int, color: Color, align := HORIZONTAL_ALIGNMENT_LEFT) -> void:
@@ -426,7 +510,9 @@ func _text(t: String, pos: Vector2, font_size: int, color: Color, align := HORIZ
 
 func _draw_crosshair(c: Vector2) -> void:
 	var color := RED if controller.crosshair_on_enemy else WHITE
-	if player.aiming:
+	if player.aiming and player.weapon_id() == "sniper":
+		_draw_sniper_scope(c)
+	elif player.aiming:
 		# red-dot sight
 		draw_arc(c, 18.0, 0, TAU, 40, Color(0, 0, 0, 0.5), 5.0)
 		draw_arc(c, 18.0, 0, TAU, 40, Color(0.2, 0.2, 0.22, 0.9), 3.0)
@@ -450,6 +536,49 @@ func _draw_crosshair(c: Vector2) -> void:
 		var s := 14.0 if _hitmarker_kill else 10.0
 		for d in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
 			draw_line(c + d * 6.0, c + d * s, hc, 3.0)
+
+
+## 4x scope: black all around a round view, with crosshairs.
+func _draw_sniper_scope(c: Vector2) -> void:
+	var vs := get_viewport_rect().size
+	var r := vs.y * 0.45
+	var w := vs.x * 1.5
+	draw_arc(c, r + w / 2, 0, TAU, 96, Color(0, 0, 0), w)
+	draw_arc(c, r, 0, TAU, 96, Color(0.1, 0.1, 0.1), 6.0)
+	var ink := Color(0, 0, 0, 0.9)
+	draw_line(c + Vector2(-r, 0), c + Vector2(-14, 0), ink, 2.0)
+	draw_line(c + Vector2(14, 0), c + Vector2(r, 0), ink, 2.0)
+	draw_line(c + Vector2(0, -r), c + Vector2(0, -14), ink, 2.0)
+	draw_line(c + Vector2(0, 14), c + Vector2(0, r), ink, 2.0)
+	for k in [1, 2, 3]:
+		draw_line(c + Vector2(-6, 26.0 * k), c + Vector2(6, 26.0 * k), ink, 2.0)   # drop marks
+	draw_circle(c, 2.0, RED if controller.crosshair_on_enemy else Color(1.0, 0.15, 0.1))
+
+
+## While holding a grenade: dots showing where it will fly and a ring where it lands.
+func _draw_grenade_arc() -> void:
+	var arc := controller.grenade_arc
+	if arc.size() < 2:
+		return
+	var cam := controller.camera
+	var col := Color(1.0, 0.85, 0.35, 0.9)
+	match player.nade_type:
+		"smoke":
+			col = Color(0.85, 0.9, 1.0, 0.9)
+		"flash":
+			col = Color(1, 1, 1, 0.95)
+	for i in range(1, arc.size(), 2):
+		if not cam.is_position_behind(arc[i]):
+			draw_circle(cam.unproject_position(arc[i]), 3.5, col)
+	var land: Vector3 = arc[arc.size() - 1]
+	if not cam.is_position_behind(land):
+		var p := cam.unproject_position(land)
+		var edge := cam.unproject_position(land + cam.global_basis.x * (Grenade.FRAG_RADIUS * 0.5 if player.nade_type == "frag" else 1.0))
+		draw_arc(p, clampf(p.distance_to(edge), 8.0, 140.0), 0, TAU, 32, col, 3.0)
+	if player.nade_type == "frag":
+		var left := maxf(0.0, float(Grenade.FUSE.frag) - player.cook_time)
+		var vs := get_viewport_rect().size
+		_text("%.1f" % left, vs / 2 + Vector2(0, -60), 26, RED if left < 1.2 else WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 ## How many pixels a spread angle covers on screen at the current zoom.
@@ -560,6 +689,8 @@ func _button_active(id: String) -> bool:
 			return player.prone
 		"eye":
 			return controller.free_looking
+		"grenade":
+			return player.cooking
 	return false
 
 
@@ -573,7 +704,12 @@ func _draw_button(id: String, b: Dictionary, active: bool) -> void:
 	draw_circle(b.pos, b.r, fill)
 	draw_arc(b.pos, b.r, 0, TAU, 40, Color(1, 1, 1, 0.55), 2.5 if is_fire else 2.0)
 	var fs := int(clampf(b.r * 0.36, 11.0, 24.0))
-	_text(b.label, b.pos + Vector2(0, fs * 0.35), fs, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	var label: String = b.label
+	if id == "grenade" and player:
+		var n: int = player.nades.get(player.nade_type, 0)
+		label = "%s %d" % [Grenade.LABELS[player.nade_type], n]
+		fs = int(clampf(b.r * 0.3, 11.0, 20.0))
+	_text(label, b.pos + Vector2(0, fs * 0.35), fs, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 # --- button layout editor -------------------------------------------------------
@@ -674,19 +810,28 @@ func _draw_editor(vs: Vector2) -> void:
 
 func _draw_menu(vs: Vector2) -> void:
 	draw_rect(Rect2(Vector2.ZERO, vs), Color(0.05, 0.06, 0.08, 0.6))
-	_text("WAREHOUSE", Vector2(vs.x / 2, vs.y * 0.2), 64, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
-	_text("4 v 4  ·  First to %d kills  ·  Offline" % match_node.kill_target, Vector2(vs.x / 2, vs.y * 0.2 + 40),
+	_text("WAREHOUSE", Vector2(vs.x / 2, vs.y * 0.14), 60, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	_text("4 v 4  ·  First to %d kills  ·  Offline" % match_node.kill_target, Vector2(vs.x / 2, vs.y * 0.14 + 36),
 		20, Color(1, 1, 1, 0.7), HORIZONTAL_ALIGNMENT_CENTER)
-	_text("Bots", Vector2(vs.x / 2, vs.y * 0.42 - 18), 20, Color(1, 1, 1, 0.7), HORIZONTAL_ALIGNMENT_CENTER)
 	var r := _menu_rects(vs)
+	var option_names := ["MAP", "GUN 1", "GUN 2"]
+	var option_values := [Arena.MAPS[GameSettings.map_id].name, Weapons.display_name(GameSettings.loadout[0]),
+		Weapons.display_name(GameSettings.loadout[1])]
+	for i in 3:
+		var o: Rect2 = r.options[i]
+		draw_rect(o, Color(1, 1, 1, 0.1))
+		draw_rect(o, Color(1, 1, 1, 0.35), false, 2.0)
+		_text(option_names[i], o.position + Vector2(o.size.x / 2, 19), 13, Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_CENTER)
+		_text(option_values[i] + "  >", o.position + Vector2(o.size.x / 2, 47), 21, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	_text("Bots", Vector2(vs.x / 2, vs.y * 0.49 - 12), 18, Color(1, 1, 1, 0.7), HORIZONTAL_ALIGNMENT_CENTER)
 	for i in 3:
 		var rect: Rect2 = r.cards[i]
 		var chosen := i == _menu_choice
 		draw_rect(rect, Color(0.95, 0.55, 0.15, 0.85) if chosen else Color(1, 1, 1, 0.1))
 		draw_rect(rect, Color(1, 1, 1, 0.8 if chosen else 0.3), false, 2.0)
 		var c := rect.get_center()
-		_text(BotProfiles.DIFFICULTY_NAMES[i], Vector2(c.x, rect.position.y + 48), 30, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
-		_wrapped(BotProfiles.DIFFICULTY_HINTS[i], Rect2(rect.position + Vector2(12, 66), Vector2(rect.size.x - 24, 60)), 15)
+		_text(BotProfiles.DIFFICULTY_NAMES[i], Vector2(c.x, rect.position.y + 40), 28, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+		_wrapped(BotProfiles.DIFFICULTY_HINTS[i], Rect2(rect.position + Vector2(12, 52), Vector2(rect.size.x - 24, 50)), 14)
 	draw_rect(r.play, Color(0.25, 0.75, 0.4, 0.9))
 	_text("PLAY", r.play.get_center() + Vector2(0, 12), 34, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 
