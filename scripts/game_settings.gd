@@ -10,6 +10,14 @@ static var gyro_speed := 1.6          # 1.0 = turning the phone 90 degrees turns
 static var gyro_inverted := false
 static var look_speed := 1.0          # multiplier for drag-to-look
 static var layout := {}               # custom touch button positions, see ControlsLayout
+static var map_id := "warehouse"
+static var loadout: Array = ["rifle", "shotgun"]
+static var fps := 60                  # frame rate cap: 30 (saves battery), 60, or 120 (ProMotion iPhones)
+static var show_fps := false
+static var shadows := true            # turning shadows off helps older iPhones
+static var camera_shake := true
+
+const FPS_CHOICES := [30, 60, 120]
 
 ## Movement and camera values the player can tune in Settings > Movement & camera.
 const TUNING := {
@@ -47,6 +55,16 @@ static func load_settings() -> void:
 	gyro_speed = clampf(float(cfg.get_value("controls", "gyro_speed", gyro_speed)), 0.4, 4.0)
 	gyro_inverted = bool(cfg.get_value("controls", "gyro_inverted", gyro_inverted))
 	look_speed = clampf(float(cfg.get_value("controls", "look_speed", look_speed)), 0.3, 3.0)
+	map_id = str(cfg.get_value("game", "map", map_id))
+	if not Arena.MAPS.has(map_id):
+		map_id = "warehouse"
+	loadout = Weapons.sanitize(cfg.get_value("game", "loadout", loadout))
+	fps = int(cfg.get_value("graphics", "fps", fps))
+	if fps not in FPS_CHOICES:
+		fps = 60
+	show_fps = bool(cfg.get_value("graphics", "show_fps", show_fps))
+	shadows = bool(cfg.get_value("graphics", "shadows", shadows))
+	camera_shake = bool(cfg.get_value("graphics", "camera_shake", camera_shake))
 	if cfg.has_section("tuning"):
 		for id in cfg.get_section_keys("tuning"):
 			if TUNING.has(id):
@@ -65,8 +83,23 @@ static func save_settings() -> void:
 	cfg.set_value("controls", "gyro_speed", gyro_speed)
 	cfg.set_value("controls", "gyro_inverted", gyro_inverted)
 	cfg.set_value("controls", "look_speed", look_speed)
+	cfg.set_value("game", "map", map_id)
+	cfg.set_value("game", "loadout", loadout)
+	cfg.set_value("graphics", "fps", fps)
+	cfg.set_value("graphics", "show_fps", show_fps)
+	cfg.set_value("graphics", "shadows", shadows)
+	cfg.set_value("graphics", "camera_shake", camera_shake)
 	for id in layout:
 		cfg.set_value("layout", id, layout[id])
 	for id in tuning:
 		cfg.set_value("tuning", id, tuning[id])
 	cfg.save(PATH)
+
+
+## Frame rate cap. At 120 fps the game also simulates 120 steps a second so movement stays smooth.
+static func apply_display() -> void:
+	if DisplayServer.get_name() == "headless":
+		return   # tests run as fast as they can
+	Engine.max_fps = fps
+	Engine.physics_ticks_per_second = 120 if fps >= 120 else 60
+	Engine.max_physics_steps_per_frame = 8

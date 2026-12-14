@@ -133,3 +133,48 @@ for at in [0.0, 0.12, 0.2]:
     s = int(at * RATE)
     sw[s:s + len(c)] += c
 save("switch", sw, 0.5)
+
+# --- more guns ---------------------------------------------------------------
+
+# AKM: heavier, lower and rougher than the M4
+for i in range(3):
+    x = gunshot(0.5, 2000 + i * 250, 1300 + i * 150, 75 + i * 6, 0.085, 0.014)
+    save("akm_%d" % i, reverb(x, 0.32, 0.45))
+
+# SMG: quick, light, snappy
+for i in range(3):
+    x = gunshot(0.32, 3200 + i * 300, 2600 + i * 200, 130 + i * 10, 0.045, 0.008)
+    save("smg_%d" % i, reverb(x, 0.25, 0.3))
+
+# bolt-action sniper: huge crack and a long rolling tail
+x = gunshot(1.2, 2200, 1500, 60, 0.18, 0.02)
+save("sniper", reverb(x, 0.5, 1.0))
+
+# --- grenades ----------------------------------------------------------------
+
+# frag explosion: deep boom with debris rumble
+L = 1.6
+boom = lowpass(noise(L), 500, 3) * env(L, 0.002, 0.35)
+thump = tone(L, 55, 28) * env(L, 0.003, 0.3)
+crack = highpass(noise(L), 1800) * env(L, 0.0005, 0.03)
+save("explosion", reverb(boom * 1.2 + thump * 1.0 + crack * 0.6, 0.45, 1.0))
+
+# flashbang: sharp bang
+L = 0.8
+bang = highpass(noise(L), 900) * env(L, 0.0005, 0.05) + lowpass(noise(L), 800) * env(L, 0.001, 0.12)
+save("flashbang", reverb(bang, 0.4, 0.6))
+
+# ringing ears after a flash
+L = 3.0
+ring = (tone(L, 3400, 3300) + 0.4 * tone(L, 5100, 5000)) * env(L, 0.05, 1.2)
+save("ears", ring, 0.35)
+
+# smoke grenade hiss
+L = 2.5
+hiss = bandpass(noise(L), 2000, 9000) * np.minimum(1.0, t(L) / 0.1) * np.exp(-t(L) / 2.5)
+save("smoke", hiss, 0.4)
+
+# pulling the pin, and the grenade bouncing on the floor
+save("pin", clack(0.08, 3200) + clack(0.08, 4200) * 0.5, 0.5)
+L = 0.12
+save("bounce", bandpass(noise(L), 600, 3000) * env(L, 0.0005, 0.02) + tone(L, 420, 300) * env(L, 0.001, 0.03) * 0.6, 0.6)

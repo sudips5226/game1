@@ -1,8 +1,10 @@
 class_name Soldier
 extends CharacterBody3D
-## One soldier: body, health and two weapons (rifle + shotgun). It does nothing on its own:
+## One soldier: body, health, two guns from its loadout and a few grenades. It does nothing on its own:
 ## a PlayerController (touch / keyboard) or a BotBrain (AI) drives it by setting
 ## wish_dir, aim_yaw, aim_pitch and trigger_held, plus crouching, sprinting, lean_target and jump().
+## In a multiplayer match, soldiers controlled on another phone are "puppets": they just follow
+## the positions and actions that arrive over the network (see Net).
 
 signal died(victim: Soldier, killer: Soldier, headshot: bool)
 signal damaged(amount: float, attacker: Soldier)
@@ -11,6 +13,8 @@ signal shot_fired(soldier: Soldier)
 signal weapon_switched(soldier: Soldier)
 ## A footstep or landing others could hear; hear_range in metres (for on-screen sound markers).
 signal noise_made(soldier: Soldier, hear_range: float)
+## A grenade left this soldier's hand (the network code sends it to the other phones).
+signal grenade_thrown(soldier: Soldier, kind: String, pos: Vector3, vel: Vector3, fuse: float)
 
 const TEAM_COLORS := [Color(0.20, 0.50, 0.95), Color(0.95, 0.50, 0.15)]
 const MAX_HEALTH := 100.0
@@ -35,7 +39,7 @@ const STRAFE_SPEED := 0.85      # moving sideways is a bit slower than forwards,
 const BACK_SPEED := 0.7         # and moving backwards slower still
 const SPAWN_PROTECTION := 1.5
 
-const RANGE := 90.0             # longest any bullet travels (see Weapons for each gun)
+const RANGE := 130.0            # longest any bullet travels (see Weapons for each gun)
 
 var team := 0
 var display_name := "Soldier"
@@ -70,7 +74,8 @@ var _stance := 0.0              # 0 standing .. 1 crouched, smoothed
 var _last_shot_time := -100.0
 var _jump_requested := false
 
-var slot := 0                   # index into Weapons.SLOTS
+var loadout: Array = Weapons.DEFAULT_LOADOUT.duplicate()   # the two guns this soldier carries
+var slot := 0                   # index into loadout
 var ammo_in := [30, 5]          # rounds loaded in each slot
 var ammo := 30                  # rounds in the current weapon (kept in sync with ammo_in)
 var aiming := false             # scoped in (aim down sights)
@@ -83,6 +88,29 @@ var cooldown := 0.0
 var protected_until := 0.0
 var last_attacker: Soldier = null
 var last_hurt_time := -100.0
+var last_damage_weapon := ""     # what hurt this soldier last ("rifle", "frag", ...), for the kill feed
+
+# Grenades
+var nades := Grenade.START_COUNT.duplicate()
+var nade_type := "frag"
+var cooking := false            # pin pulled, about to throw
+var cook_time := 0.0
+var blind_until := -100.0       # flashbanged until this time
+var blind_strength := 0.0
+
+## Controlled on another phone: follows network updates instead of simulating itself.
+var puppet := false
+var net_target_pos := Vector3.ZERO
+var net_target_vel := Vector3.ZERO
+
+# What the last shot did (read by the network code after shot_fired)
+var last_shot_end := Vector3.ZERO
+var last_shot_normal := Vector3.ZERO
+var last_shot_surface := ""
+
+## When set (on a joining phone), hits are reported to the host instead of applied here:
+## called with (shooter, victim, damage, headshot, weapon).
+static var hit_reporter: Callable
 
 var _visual: Node3D             # tilts when peeking; the body always faces the aim (PUBG style)
 var _model: SwatModel           # the animated SWAT soldier inside _visual
@@ -98,7 +126,8 @@ var _step_dist := 0.0
 var _step_index := 0
 var _air_time := 0.0
 var _reload_sounds := 0            # which reload sounds have played (0..3)
-var _pump_at := -1.0
+var _pump_at := -1.0               # when to play the pump / bolt sound after a shot
+var _after_shot := ""
 
 
 func setup(p_team: int, p_name: String) -> void:
@@ -180,7 +209,7 @@ func set_body_visible(v: bool) -> void:
 
 
 func weapon_id() -> String:
-	return Weapons.SLOTS[slot]
+	return loadout[slot]
 
 
 func weapon(key: String):
@@ -203,13 +232,14 @@ func set_slot_instant(i: int) -> void:
 func switch_weapon(to_slot := -1) -> void:
 	if not alive:
 		return
-	var next := (slot + 1) % Weapons.SLOTS.size() if to_slot < 0 else to_slot
+	var next := (slot + 1) % loadout.size() if to_slot < 0 else to_slot
 	if next == slot:
 		return
 	ammo_in[slot] = ammo
 	slot = next
 	ammo = ammo_in[slot]
 	reloading = false
+	cooking = false
 	switching_left = Weapons.SWITCH_TIME
 	_burst = 0
 	_model.set_weapon(weapon_id())
@@ -229,8 +259,28 @@ func _now() -> float:
 	return GameClock.now
 
 
+## True when this phone runs this soldier's movement and decisions (not a network puppet).
+func simulated_here() -> bool:
+	return not puppet
+
+
+func is_blind() -> bool:
+	return GameClock.now < blind_until
+
+
+## 0 = can see fine .. 1 = completely white.
+func blindness() -> float:
+	var left := blind_until - GameClock.now
+	if left <= 0.0:
+		return 0.0
+	return clampf(left / 1.2, 0.0, 1.0) * blind_strength
+
+
 func _physics_process(delta: float) -> void:
 	if not alive:
+		return
+	if puppet:
+		_puppet_step(delta)
 		return
 	rotation.y = aim_yaw
 	_update_stance(delta)
@@ -256,6 +306,9 @@ func _physics_process(delta: float) -> void:
 			sprinting = false
 	if absf(lean) > 0.3:
 		speed *= 0.75
+	if cooking:
+		speed *= 0.85
+		sprinting = false
 	if aiming:
 		speed *= Weapons.ADS_MOVE_SPEED
 		sprinting = false
@@ -362,7 +415,7 @@ func _update_vault(delta: float) -> void:
 
 ## Footstep sounds that match the pace; sprinting is loud, crouch-walking nearly silent (like PUBG).
 func _footsteps(delta: float) -> void:
-	if not is_on_floor():
+	if not on_ground():
 		_air_time += delta
 		return
 	if _air_time > 0.35:
@@ -426,7 +479,7 @@ func _process(delta: float) -> void:
 	if visible:
 		var local_vel := _visual.global_basis.inverse() * velocity
 		var reload_progress := 1.0 - reload_left / float(weapon("reload")) if reloading else -1.0
-		_model.animate(delta, local_vel, (is_on_floor() and not vaulting) or not alive, _stance, sprinting,
+		_model.animate(delta, local_vel, (on_ground() and not vaulting) or not alive, _stance, sprinting,
 			aim_pitch, reload_progress, not alive, _prone_blend)
 	if _tracer_left > 0.0:
 		_tracer_left -= delta
@@ -440,9 +493,15 @@ func _update_weapon(delta: float) -> void:
 	_settle_recoil(delta)
 	if _pump_at > 0.0 and GameClock.now >= _pump_at:
 		_pump_at = -1.0
-		Sfx.play(_gun_audio, Sfx.PUMP, -4.0)
+		Sfx.play(_gun_audio, Sfx.PUMP if _after_shot == "pump" else Sfx.BOLT, -4.0)
 	if switching_left > 0.0:
 		switching_left -= delta
+		return
+	if cooking:
+		cook_time += delta
+		# hold a frag too long and it goes off in your hand
+		if nade_type == "frag" and cook_time >= float(Grenade.FUSE.frag):
+			throw_grenade_velocity(Vector3.ZERO)
 		return
 	if reloading:
 		_reload_audio()
@@ -476,10 +535,10 @@ func _reload_audio() -> void:
 	var progress := 1.0 - reload_left / float(weapon("reload"))
 	var marks := [0.12, 0.55, 0.85]
 	if _reload_sounds < 3 and progress >= marks[_reload_sounds]:
-		var s: AudioStream = [Sfx.MAG_OUT, Sfx.MAG_IN, Sfx.BOLT][_reload_sounds]
+		var snd: AudioStream = [Sfx.MAG_OUT, Sfx.MAG_IN, Sfx.BOLT][_reload_sounds]
 		if weapon_id() == "shotgun":
-			s = [Sfx.MAG_IN, Sfx.MAG_IN, Sfx.PUMP][_reload_sounds]
-		Sfx.play(_body_audio, s, -8.0 if not is_player else -4.0)
+			snd = [Sfx.MAG_IN, Sfx.MAG_IN, Sfx.PUMP][_reload_sounds]
+		Sfx.play(_body_audio, snd, -8.0 if not is_player else -4.0)
 		_reload_sounds += 1
 
 
@@ -499,7 +558,7 @@ func current_spread_deg() -> float:
 	if crouching:
 		spread *= 0.7
 	spread *= lerpf(1.0, 0.45, _prone_blend)
-	if not is_on_floor():
+	if not on_ground():
 		spread += 3.0
 	return spread
 
@@ -526,6 +585,8 @@ func _fire() -> void:
 	var end := from + aim_dir * float(weapon("range"))
 	# shotguns fire several pellets; each one can hit, damage adds up per victim
 	var hits := {}     # Soldier -> [damage, headshot]
+	last_shot_normal = Vector3.ZERO
+	last_shot_surface = ""
 	for p in int(weapon("pellets")):
 		var dir := _apply_spread(aim_dir, spread)
 		var to := from + dir * float(weapon("range"))
@@ -535,6 +596,12 @@ func _fire() -> void:
 		if not hit.is_empty():
 			pellet_end = hit.position
 			var victim = hit.collider
+			var surface := surface_of(victim)
+			if Effects.instance:
+				Effects.instance.bullet_impact(hit.position, hit.normal, surface)
+			if p == 0:
+				last_shot_normal = hit.normal
+				last_shot_surface = surface
 			if victim is Soldier and victim.alive and victim.team != team:
 				var headshot: bool = (hit.position.y - victim.global_position.y) >= victim.head_hit_height()
 				var dmg := Weapons.damage_at(id, from.distance_to(hit.position)) * (float(weapon("head")) if headshot else 1.0)
@@ -543,14 +610,45 @@ func _fire() -> void:
 		if p == 0:
 			end = pellet_end
 	for victim in hits:
-		var killed: bool = victim.take_damage(hits[victim][0], self, hits[victim][1])
-		hit_landed.emit(victim, killed, hits[victim][1])
+		if hit_reporter.is_valid():
+			# multiplayer, joining phone: the host applies the damage and says if it killed
+			if not victim.is_protected():
+				hit_reporter.call(self, victim, hits[victim][0], hits[victim][1], id)
+				hit_landed.emit(victim, false, hits[victim][1])
+		else:
+			var killed: bool = victim.take_damage(hits[victim][0], self, hits[victim][1], id)
+			hit_landed.emit(victim, killed, hits[victim][1])
 	_kick_recoil()
-	if weapon_id() == "shotgun":
-		Sfx.play(_gun_audio, Sfx.SHOTGUN, 2.0, 0.04)
-		_pump_at = GameClock.now + 0.35
-	else:
-		Sfx.play(_gun_audio, Sfx.RIFLE[randi() % Sfx.RIFLE.size()], 0.0, 0.05)
+	_play_shot_sound(id)
+	last_shot_end = end
+	_show_tracer(muzzle_position(), end)
+	shot_fired.emit(self)
+
+
+func _play_shot_sound(id: String) -> void:
+	Sfx.play(_gun_audio, Sfx.gunshot(id), 2.0 if id in ["shotgun", "sniper"] else 0.0, 0.04)
+	_after_shot = str(Weapons.stat(id, "after_shot"))
+	if _after_shot != "":
+		_pump_at = GameClock.now + (0.35 if _after_shot == "pump" else 0.55)
+
+
+## What a bullet hit is made of, for the impact effect.
+static func surface_of(collider: Object) -> String:
+	if collider is Soldier:
+		return "flesh"
+	if collider and collider.has_meta("surface"):
+		return collider.get_meta("surface")
+	return "concrete"
+
+
+## A shot fired by this soldier on another phone: same sound, tracer and impact, no damage.
+func remote_shot(end: Vector3, normal: Vector3, surface: String) -> void:
+	if not alive:
+		return
+	_model.kick()
+	_play_shot_sound(weapon_id())
+	if surface != "" and Effects.instance:
+		Effects.instance.bullet_impact(end, normal, surface)
 	_show_tracer(muzzle_position(), end)
 	shot_fired.emit(self)
 
@@ -597,11 +695,12 @@ func _show_tracer(from: Vector3, to: Vector3) -> void:
 
 
 ## Returns true if this hit killed the soldier.
-func take_damage(amount: float, attacker: Soldier, headshot := false) -> bool:
+func take_damage(amount: float, attacker: Soldier, headshot := false, weapon_used := "") -> bool:
 	if not alive or is_protected():
 		return false
 	health -= amount
 	last_attacker = attacker
+	last_damage_weapon = weapon_used if weapon_used != "" else (attacker.weapon_id() if attacker else "")
 	last_hurt_time = _now()
 	damaged.emit(amount, attacker)
 	if health <= 0.0:
@@ -611,6 +710,7 @@ func take_damage(amount: float, attacker: Soldier, headshot := false) -> bool:
 
 
 func _die(killer: Soldier, headshot: bool) -> void:
+	_drop_cooked_grenade()
 	alive = false
 	health = 0.0
 	trigger_held = false
@@ -629,9 +729,15 @@ func respawn(pos: Vector3, yaw: float) -> void:
 	velocity = Vector3.ZERO
 	health = MAX_HEALTH
 	slot = 0
-	_model.set_weapon("rifle")
-	ammo_in = [int(Weapons.stat(Weapons.SLOTS[0], "mag")), int(Weapons.stat(Weapons.SLOTS[1], "mag"))]
+	loadout = Weapons.sanitize(loadout)
+	_model.set_weapon(loadout[0])
+	ammo_in = [int(Weapons.stat(loadout[0], "mag")), int(Weapons.stat(loadout[1], "mag"))]
 	ammo = ammo_in[0]
+	nades = Grenade.START_COUNT.duplicate()
+	cooking = false
+	blind_until = -100.0
+	net_target_pos = pos
+	net_target_vel = Vector3.ZERO
 	aiming = false
 	switching_left = 0.0
 	_recoil_debt = 0.0
@@ -654,3 +760,144 @@ func respawn(pos: Vector3, yaw: float) -> void:
 	_visual.rotation.y = 0.0
 	_model.reset()
 	protected_until = _now() + SPAWN_PROTECTION
+
+
+# --- grenades -----------------------------------------------------------------
+
+## Picks the next kind of grenade (frag > smoke > flash), preferring ones you still have.
+func cycle_grenade() -> void:
+	if cooking:
+		return
+	var i := Grenade.KINDS.find(nade_type)
+	for k in range(1, Grenade.KINDS.size() + 1):
+		var kind: String = Grenade.KINDS[(i + k) % Grenade.KINDS.size()]
+		if nades.get(kind, 0) > 0:
+			nade_type = kind
+			return
+	nade_type = Grenade.KINDS[(i + 1) % Grenade.KINDS.size()]
+
+
+## Pulls the pin. The grenade goes when throw_grenade() is called (button released).
+func start_grenade() -> bool:
+	if not alive or vaulting or cooking or switching_left > 0.0:
+		return false
+	if nades.get(nade_type, 0) <= 0:
+		cycle_grenade()
+		if nades.get(nade_type, 0) <= 0:
+			return false
+	cooking = true
+	cook_time = 0.0
+	reloading = false
+	aiming = false
+	sprinting = false
+	Sfx.play(_body_audio, Sfx.PIN, -6.0 if is_player else -10.0)
+	return true
+
+
+## Where a throw leaves the hand.
+func throw_origin() -> Vector3:
+	return eye_position() + global_basis * Vector3(0.15, 0.05, -0.35)
+
+
+## Throws along dir (where the player is looking).
+func throw_grenade(dir: Vector3) -> void:
+	throw_grenade_velocity(Grenade.throw_velocity(dir))
+
+
+func throw_grenade_velocity(vel: Vector3) -> void:
+	if not cooking:
+		return
+	cooking = false
+	nades[nade_type] = maxi(0, nades.get(nade_type, 0) - 1)
+	var fuse: float = float(Grenade.FUSE[nade_type]) - (cook_time if nade_type == "frag" else 0.0)
+	var kind := nade_type
+	cooldown = 0.4
+	if nades.get(kind, 0) <= 0:
+		cycle_grenade()
+	Sfx.play(_body_audio, Sfx.SWITCH, -10.0)
+	grenade_thrown.emit(self, kind, throw_origin(), vel, maxf(fuse, 0.05))
+
+
+## Dying with the pin pulled drops the grenade at your feet.
+func _drop_cooked_grenade() -> void:
+	if cooking and nade_type == "frag":
+		throw_grenade_velocity(Vector3(0, 0.5, 0))
+	cooking = false
+
+
+## Flashbang went off at pos: how blind we get depends on distance, cover and where we look.
+func apply_flash(pos: Vector3) -> void:
+	var eye := eye_position()
+	var d := eye.distance_to(pos)
+	if d > Grenade.FLASH_RANGE or not Los.solid_clear(pos + Vector3(0, 0.25, 0), eye):
+		return
+	var facing := aim_direction().dot((pos - eye).normalized())     # 1 looking right at it
+	var look := lerpf(0.3, 1.0, clampf((facing + 0.3) / 1.1, 0.0, 1.0))
+	var near := clampf(1.25 - d / Grenade.FLASH_RANGE, 0.0, 1.0)
+	var strength := clampf(look * near, 0.0, 1.0)
+	if strength < 0.12:
+		return
+	blind_strength = maxf(strength, blind_strength if is_blind() else 0.0)
+	blind_until = maxf(blind_until, GameClock.now + 0.6 + 3.6 * strength)
+
+
+# --- network puppet -------------------------------------------------------------
+
+## Network update for a puppet: where it is and what it's doing.
+func apply_net_state(pos: Vector3, vel: Vector3, yaw: float, pitch: float, flags: int, p_lean: float,
+		weapon_index: int, p_slot: int) -> void:
+	net_target_pos = pos
+	net_target_vel = vel
+	aim_yaw = yaw
+	aim_pitch = pitch
+	crouching = flags & 1 != 0
+	prone = flags & 2 != 0
+	sprinting = flags & 4 != 0
+	aiming = flags & 8 != 0
+	var was_reloading := reloading
+	reloading = flags & 16 != 0
+	if reloading and not was_reloading:
+		reload_left = float(weapon("reload"))
+	vaulting = flags & 32 != 0
+	cooking = flags & 64 != 0
+	lean_target = p_lean
+	if weapon_index >= 0 and weapon_index < Weapons.ORDER.size():
+		var id: String = Weapons.ORDER[weapon_index]
+		p_slot = clampi(p_slot, 0, 1)
+		if loadout[p_slot] != id or slot != p_slot:
+			loadout[p_slot] = id
+			slot = p_slot
+			_model.set_weapon(id)
+
+
+## Packs the stance flags for the network (see apply_net_state).
+func net_flags() -> int:
+	return int(crouching) | int(prone) << 1 | int(sprinting) << 2 | int(aiming) << 3 \
+		| int(reloading) << 4 | int(vaulting) << 5 | int(cooking) << 6
+
+
+func _puppet_step(delta: float) -> void:
+	# glide towards the latest network position, a little ahead using its speed
+	var target := net_target_pos + net_target_vel * 0.05
+	var gap := target - global_position
+	if gap.length() > 4.0:
+		global_position = target          # too far behind: jump there
+	else:
+		global_position += gap * minf(1.0, delta * 14.0)
+	velocity = net_target_vel
+	rotation.y = aim_yaw
+	_update_stance(delta)
+	cooldown = maxf(0.0, cooldown - delta)
+	if _pump_at > 0.0 and GameClock.now >= _pump_at:
+		_pump_at = -1.0
+		Sfx.play(_gun_audio, Sfx.PUMP if _after_shot == "pump" else Sfx.BOLT, -4.0)
+	if reloading:
+		reload_left = maxf(0.0, reload_left - delta)
+	_footsteps(delta)
+
+
+## On the floor? (Puppets don't run physics: they count as on the floor unless clearly in the air.)
+func on_ground() -> bool:
+	if puppet:
+		return absf(net_target_vel.y) < 0.5
+	return is_on_floor()

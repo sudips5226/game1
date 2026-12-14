@@ -12,7 +12,9 @@ extends Node
 ##                 (PUBG auto-sprint), touch the stick again to stop. Shooting stops a sprint.
 ##   JUMP / CROUCH, PEEK L / PEEK R (tap to lean out around cover, tap again to stand straight)
 ##   SCOPE       - tap to aim down sights (zoom, tighter shots, slower moving), tap again to stop
-##   SWAP        - switch between rifle and shotgun
+##   SWAP        - switch between your two guns
+##   GRENADE     - hold to pull the pin and see where it will land, let go to throw
+##   TYPE        - choose frag, smoke or flash
 ##   PRONE       - lie down (tap again, CROUCH or JUMP to get up)
 ##   EYE         - hold and drag to look around without turning your soldier (PUBG free look)
 ##   JUMP        - in front of waist-high cover, climbs over it (vault)
@@ -21,7 +23,8 @@ extends Node
 ##
 ## Keyboard: WASD to move, mouse to look (click to grab the mouse, Esc to release),
 ## left click to shoot, R to reload, Space jump, C crouch,
-## Q / E peek left / right, Shift sprint, right click scope, 1 / 2 or X switch weapon.
+## Q / E peek left / right, Shift sprint, right click scope, 1 / 2 or X switch weapon,
+## G hold and release to throw a grenade, B to choose the grenade type.
 
 signal hit_confirmed(killed: bool, headshot: bool)
 signal hurt(amount: float, from_dir: Vector3)
@@ -59,6 +62,11 @@ var _mouse_fire := false
 var _input_active_time := 0.0
 var aim_point := Vector3.ZERO
 var crosshair_on_enemy := false
+## Where a grenade would fly if thrown now (only while holding one).
+var grenade_arc := PackedVector3Array()
+var _trauma := 0.0                # camera shake, 0..1
+var _shake_t := 0.0
+var _last_blind := -100.0
 
 
 func setup(p_soldier: Soldier, p_match: Match) -> void:
@@ -93,6 +101,9 @@ func setup(p_soldier: Soldier, p_match: Match) -> void:
 
 	soldier.hit_landed.connect(_on_hit_landed)
 	soldier.damaged.connect(_on_damaged)
+	soldier.shot_fired.connect(_on_own_shot)
+	if Effects.instance:
+		Effects.instance.shockwave.connect(_on_shockwave)
 
 
 # --- input ------------------------------------------------------------------
@@ -117,9 +128,15 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and not touch_mode:
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			_look(event.relative * MOUSE_LOOK_SENS * _zoom_factor())
+	elif event is InputEventKey and not event.pressed and event.physical_keycode == KEY_G:
+		_throw_now()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		touch_mode = false
 		match event.physical_keycode:
+			KEY_G:
+				soldier.start_grenade()
+			KEY_B:
+				soldier.cycle_grenade()
 			KEY_R:
 				soldier.start_reload()
 			KEY_SPACE:
@@ -184,6 +201,8 @@ func _press_button(id: String) -> void:
 		"swap":
 			soldier.switch_weapon()
 			soldier.aiming = false
+		"nade_type":
+			soldier.cycle_grenade()
 
 
 func _handle_touch(e: InputEventScreenTouch) -> void:
@@ -194,6 +213,9 @@ func _handle_touch(e: InputEventScreenTouch) -> void:
 			role = "move" if e.position.x < l.move_zone_x else "look"
 			if role == "move":
 				sprint_locked = false   # touching the stick again cancels auto-sprint
+		elif role == "grenade":
+			soldier.start_grenade()
+			sprint_locked = false
 		elif role != "fire" and role != "fire_left" and role != "eye":
 			_press_button(role)
 			role = "button"
@@ -201,6 +223,8 @@ func _handle_touch(e: InputEventScreenTouch) -> void:
 	else:
 		if touches.has(e.index) and touches[e.index].role == "move" and _sprint_stick:
 			sprint_locked = true    # let go while pushed into the sprint zone: keep sprinting
+		if touches.has(e.index) and touches[e.index].role == "grenade":
+			_throw_now()
 		touches.erase(e.index)
 	_refresh_touch_state()
 
@@ -210,7 +234,7 @@ func _handle_drag(e: InputEventScreenDrag) -> void:
 		return
 	var t: Dictionary = touches[e.index]
 	t.pos = e.position
-	if t.role == "look" or t.role == "fire":
+	if t.role == "look" or t.role == "fire" or t.role == "grenade":
 		_look(e.relative * TOUCH_LOOK_SENS * GameSettings.look_speed * _zoom_factor())
 	elif t.role == "eye":
 		var d: Vector2 = e.relative * TOUCH_LOOK_SENS * GameSettings.look_speed
@@ -326,6 +350,10 @@ func _physics_process(delta: float) -> void:
 	pivot.rotation = Vector3(soldier.aim_pitch + free_look.y, free_look.x, 0)
 	_update_camera_offset()
 	_update_aim_point()
+	_update_grenade_arc()
+	if soldier.blind_until > _last_blind + 0.5 and soldier.blind_strength > 0.35:
+		Sfx.play_ui(self, Sfx.EARS, -6.0 + 6.0 * soldier.blind_strength)
+	_last_blind = soldier.blind_until
 	# while free-looking, bullets still go where the soldier faces, not where the camera looks
 	soldier.aim_target_override = aim_point if free_look.length() < 0.05 else null
 	soldier.trigger_held = firing_input
@@ -389,6 +417,7 @@ func _update_camera_offset() -> void:
 		lerpf(GameSettings.tune("cam_height"), 0.02, _ads_blend),
 		lerpf(GameSettings.tune("cam_distance"), 0.0, _ads_blend))
 	_point_spring_at(offset)
+	_apply_shake(dt)
 	camera.fov = GameSettings.tune("fov") * _zoom_factor()
 	# up against a wall the camera slides in to your head: hide the body so you see past it, not into it
 	var squeezed := spring.get_hit_length() < CAM_HIDE_BODY and offset.length() > CAM_HIDE_BODY
@@ -429,10 +458,47 @@ func _safe_lean_shift() -> float:
 	return signf(shift) * minf(absf(shift), room)
 
 
+## Shakes the camera a little: firing, getting hit, explosions nearby.
+## Only the picture shakes; where your bullets go is worked out from the steady view.
+func _apply_shake(dt: float) -> void:
+	_trauma = maxf(0.0, _trauma - dt * 1.8)
+	if _trauma <= 0.0:
+		return
+	_shake_t += dt
+	var s := pow(_trauma, 1.5)
+	var pitch := deg_to_rad(3.0) * s * sin(_shake_t * 31.0 + 1.3)
+	var yaw := deg_to_rad(3.0) * s * sin(_shake_t * 37.0)
+	var roll := deg_to_rad(4.0) * s * sin(_shake_t * 23.0 + 0.7)
+	camera.global_basis = pivot.global_basis * Basis.from_euler(Vector3(pitch, yaw, roll))
+
+
+func add_shake(amount: float) -> void:
+	if GameSettings.camera_shake:
+		_trauma = minf(_trauma + amount, 1.0)
+
+
+## Which way the view points (without shake).
+func view_dir() -> Vector3:
+	return -pivot.global_basis.z
+
+
+func _update_grenade_arc() -> void:
+	if not soldier.cooking or not soldier.alive:
+		grenade_arc = PackedVector3Array()
+		return
+	grenade_arc = Grenade.predict_arc(soldier.get_world_3d().direct_space_state, soldier.throw_origin(),
+		Grenade.throw_velocity(view_dir()))
+
+
+func _throw_now() -> void:
+	if soldier.cooking:
+		soldier.throw_grenade(view_dir())
+
+
 ## Ray from the camera through the crosshair: where the bullets should go.
 func _update_aim_point() -> void:
 	var from := camera.global_position
-	var dir := -camera.global_basis.z
+	var dir := view_dir()
 	# start the ray level with the soldier so nothing behind them gets in the way
 	var skip := maxf(0.0, (soldier.eye_position() - from).dot(dir))
 	var start := from + dir * skip
@@ -452,7 +518,7 @@ func _update_aim_point() -> void:
 
 func _best_assist_target(max_angle: float) -> Soldier:
 	var cam_pos := camera.global_position
-	var dir := -camera.global_basis.z
+	var dir := view_dir()
 	var best: Soldier = null
 	var best_angle := max_angle
 	for s in match_node.soldiers:
@@ -494,7 +560,17 @@ func _on_hit_landed(_victim: Soldier, killed: bool, headshot: bool) -> void:
 		Sfx.play_ui(self, Sfx.HIT, -8.0)
 
 
+func _on_own_shot(_s: Soldier) -> void:
+	add_shake(float(soldier.weapon("shake")) * (0.5 if soldier.aiming else 1.0))
+
+
+func _on_shockwave(pos: Vector3, power: float) -> void:
+	var d := pos.distance_to(soldier.global_position)
+	add_shake(power * clampf(1.0 - d / 25.0, 0.0, 1.0))
+
+
 func _on_damaged(amount: float, attacker: Soldier) -> void:
+	add_shake(clampf(amount / 60.0, 0.1, 0.6))
 	var from_dir := Vector3.ZERO
 	if attacker:
 		from_dir = (attacker.global_position - soldier.global_position).normalized()

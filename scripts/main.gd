@@ -7,6 +7,7 @@ extends Node3D
 ##   --seed=N          fixed random seed
 ##   --touch-ui        show the touch buttons even on a computer
 ##   --difficulty=N    0 easy, 1 normal, 2 hard; skips the start menu
+##   --map=ID          warehouse or yard
 
 const TEAM_SIZE := 4
 const BOT_NAMES := [
@@ -22,11 +23,16 @@ var hud: Hud
 var autoplay := false
 var force_touch_ui := false
 var overview_camera: Camera3D
+var effects: Effects
+var sun: DirectionalLight3D
 
 
 func _ready() -> void:
 	var kills := 30
 	var difficulty := -1
+	GameSettings.load_settings()
+	GameSettings.apply_display()
+	var map_id: String = GameSettings.map_id
 	for arg in OS.get_cmdline_user_args():
 		if arg == "--autoplay":
 			autoplay = true
@@ -38,13 +44,18 @@ func _ready() -> void:
 			difficulty = clampi(int(arg.get_slice("=", 1)), 0, 2)
 		elif arg.begins_with("--seed="):
 			seed(int(arg.get_slice("=", 1)))
-
-	_build_environment()
+		elif arg.begins_with("--map="):
+			map_id = arg.get_slice("=", 1)
 
 	arena = Arena.new()
 	arena.name = "Arena"
 	add_child(arena)
-	arena.build()
+	arena.build(map_id)
+	_build_environment()
+
+	effects = Effects.new()
+	effects.name = "Effects"
+	add_child(effects)
 
 	match_node = Match.new()
 	match_node.name = "Match"
@@ -58,6 +69,7 @@ func _ready() -> void:
 			s.name = "%s_%d" % [Match.TEAM_NAMES[team], i]
 			add_child(s)
 			s.setup(team, BOT_NAMES[team][i])
+			s.grenade_thrown.connect(_on_grenade_thrown)
 			match_node.soldiers.append(s)
 			if team == 0 and i == 0:
 				player = s
@@ -89,7 +101,8 @@ func _ready() -> void:
 	# a view over the warehouse behind the start menu
 	overview_camera = Camera3D.new()
 	add_child(overview_camera)
-	overview_camera.look_at_from_position(Vector3(14, 13, -22), Vector3(0, 0, 0))
+	var view: Array = arena.info.overview
+	overview_camera.look_at_from_position(view[0], view[1])
 	overview_camera.make_current()
 
 	if autoplay and difficulty < 0:
@@ -115,8 +128,15 @@ func start_match(difficulty: int) -> void:
 			profiles.pop_back()  # the player takes one slot on blue
 		for i in team_bots.size():
 			match_node.brains[team_bots[i]].apply_profile(profiles[i])
+	if not autoplay:
+		player.loadout = Weapons.sanitize(GameSettings.loadout)
 	controller.camera.make_current()
 	match_node.start()
+
+
+## A soldier let go of a grenade: put it in the world.
+func _on_grenade_thrown(s: Soldier, kind: String, pos: Vector3, vel: Vector3, fuse: float) -> void:
+	Grenade.spawn(self, kind, pos, vel, fuse, s)
 
 
 func _load_difficulty() -> int:
@@ -132,20 +152,22 @@ func _save_difficulty(difficulty: int) -> void:
 
 
 func _build_environment() -> void:
+	var info: Dictionary = arena.info
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.55, 0.62, 0.70)
+	env.background_color = info.sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.75, 0.78, 0.85)
-	env.ambient_light_energy = 0.5
+	env.ambient_light_color = info.ambient
+	env.ambient_light_energy = info.ambient_energy
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
 	add_child(world_env)
 
-	var sun := DirectionalLight3D.new()
+	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-55, 35, 0)
-	sun.light_energy = 0.9
-	sun.shadow_enabled = true
+	sun.light_energy = info.sun_energy
+	sun.shadow_enabled = GameSettings.shadows
+	sun.add_to_group("sun")
 	sun.directional_shadow_max_distance = 60.0
 	add_child(sun)

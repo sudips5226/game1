@@ -1,6 +1,6 @@
 extends SceneTree
 ## Presses the touch buttons like a finger would and checks the soldier reacts:
-## crouch, jump, peek, sprint, fire, and a custom button layout.
+## crouch, jump, peek, sprint, fire, a custom button layout, grenades, loadouts and effects.
 ## Run:  godot --headless --fixed-fps 60 --path . --script res://tests/controls_test.gd -- --difficulty=0 --touch-ui
 
 var main: Node
@@ -238,7 +238,51 @@ func _physics_process(_delta: float) -> bool:
 		touch(7, l.resume.get_center(), false)
 	if frame == 734:
 		check(not get_root().get_tree().paused, "RESUME closes settings and unpauses")
-	if frame == 740:
+	if frame == 736:
+		# bullets leave marks where they hit
+		var holes: Array = main.effects._holes.filter(func(h): return h.visible)
+		check(holes.size() > 0, "shots leave bullet holes (%d)" % holes.size())
+		# grenade: hold the button, see the arc, let go to throw
+		player.global_position = Vector3(0, 0.05, -7)
+		player.velocity = Vector3.ZERO
+		player.aim_yaw = PI
+		player.aim_pitch = 0.0
+		player.nade_type = "frag"
+		touch(8, button_pos("grenade"), true)
+	if frame == 746:
+		check(player.cooking, "holding GRENADE pulls the pin")
+		check(ctrl.grenade_arc.size() > 3, "holding a grenade shows its arc (%d points)" % ctrl.grenade_arc.size())
+		touch(8, button_pos("grenade"), false)
+	if frame == 750:
+		var flying := main.get_children().filter(func(n): return n is Grenade)
+		check(flying.size() == 1 and player.nades.frag == 1, "letting go throws the frag (%d in the air)" % flying.size())
+	if frame == 1000:
+		var flying := main.get_children().filter(func(n): return n is Grenade)
+		check(flying.is_empty(), "the frag goes off after its fuse")
+		# flashbang right in front of the player's eyes
+		Grenade.detonate(main, "flash", player.eye_position() + player.aim_direction() * 3.0, null, true)
+		check(player.is_blind() and player.blindness() > 0.5, "a flashbang in your face blinds you (%.2f)" % player.blindness())
+		# smoke blocks line of sight
+		var mid := player.eye_position() + player.aim_direction() * 6.0
+		Grenade.detonate(main, "smoke", mid - Vector3(0, 1.0, 0), null, true)
+		check(not Los.clear(null, player.eye_position(), player.eye_position() + player.aim_direction() * 12.0, null),
+			"smoke blocks line of sight")
+		# loadout: sniper + SMG, scope zooms 4x
+		player.loadout = ["sniper", "smg"]
+		player.respawn(Vector3(0, 0.05, -7), PI)
+		player.protected_until = 1e9
+		check(player.weapon_id() == "sniper" and player.mag_size() == 5, "loadout gives the sniper")
+		tap("scope")
+	if frame == 1020:
+		check(player.aiming and ctrl.camera.fov < 30.0, "sniper scope zooms in a lot (fov %.0f)" % ctrl.camera.fov)
+		tap("scope")
+		tap("swap")
+	if frame == 1060:
+		check(player.weapon_id() == "smg" and player.mag_size() == 32, "SWAP switches to the SMG")
+		tap("nade_type")
+	if frame == 1064:
+		check(player.nade_type != "frag", "TYPE changes grenade (%s)" % player.nade_type)
+	if frame == 1070:
 		GameSettings.tuning.clear()
 		GameSettings.layout.clear()
 		GameSettings.save_settings()   # leave no test layout behind

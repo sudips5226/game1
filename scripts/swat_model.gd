@@ -53,6 +53,9 @@ func build(team_color: Color) -> void:
 	skeleton.add_child(weapon_root)
 	weapons["rifle"] = _build_rifle()
 	weapons["shotgun"] = _build_shotgun()
+	weapons["akm"] = _build_akm()
+	weapons["smg"] = _build_smg()
+	weapons["sniper"] = _build_sniper()
 	for id in weapons:
 		weapon_root.add_child(weapons[id])
 
@@ -116,7 +119,12 @@ func set_weapon(id: String) -> void:
 		flash.get_parent().remove_child(flash)
 	muzzle = _muzzles[id]
 	muzzle.add_child(flash)
-	pose.grip_offset_left = 0.34 if id == "rifle" else 0.38
+	pose.grip_offset_left = GRIP_LEFT.get(id, 0.34)
+
+
+## How far forward the left hand holds each gun (metres from the right-hand grip).
+const GRIP_LEFT := {"rifle": 0.34, "akm": 0.33, "smg": 0.2, "sniper": 0.4, "shotgun": 0.38}
+const KICK := {"rifle": 0.25, "akm": 0.35, "smg": 0.18, "sniper": 0.9, "shotgun": 0.6}
 
 
 func reset() -> void:
@@ -130,7 +138,7 @@ func reset() -> void:
 
 
 func kick() -> void:
-	_kick = minf(_kick + (0.6 if _current_weapon == "shotgun" else 0.25), 1.0)
+	_kick = minf(_kick + float(KICK.get(_current_weapon, 0.25)), 1.0)
 
 
 func animate(delta: float, local_vel: Vector3, on_floor: bool, crouch: float, sprinting: bool,
@@ -228,4 +236,67 @@ func _build_shotgun() -> Node3D:
 	m.position = Vector3(0, 0.065, 0.8)
 	g.add_child(m)
 	_muzzles["shotgun"] = m
+	return g
+
+
+## AKM: wooden furniture and a curved magazine. Origin = right-hand grip.
+func _build_akm() -> Node3D:
+	var g := Node3D.new()
+	var steel := _mat(Color(0.16, 0.16, 0.17))
+	var wood := _mat(Color(0.48, 0.27, 0.13))
+	_box(g, Vector3(0.06, 0.08, 0.36), Vector3(0, 0.05, 0.08), steel)           # receiver
+	_box(g, Vector3(0.065, 0.07, 0.22), Vector3(0, 0.04, 0.36), wood)           # handguard
+	_box(g, Vector3(0.04, 0.03, 0.18), Vector3(0, 0.095, 0.34), wood)           # gas tube cover
+	_box(g, Vector3(0.025, 0.025, 0.24), Vector3(0, 0.05, 0.58), steel)         # barrel
+	_box(g, Vector3(0.035, 0.035, 0.05), Vector3(0, 0.05, 0.7), steel)          # muzzle brake
+	_box(g, Vector3(0.04, 0.12, 0.06), Vector3(0, -0.04, 0.0), wood, Vector3(-0.3, 0, 0))    # pistol grip
+	_box(g, Vector3(0.045, 0.1, 0.07), Vector3(0, -0.03, 0.16), steel, Vector3(0.15, 0, 0))  # magazine (top)
+	_box(g, Vector3(0.045, 0.1, 0.07), Vector3(0, -0.11, 0.2), steel, Vector3(0.55, 0, 0))   # magazine (curve)
+	_box(g, Vector3(0.05, 0.09, 0.24), Vector3(0, 0.02, -0.22), wood, Vector3(0.12, 0, 0))   # stock
+	_box(g, Vector3(0.02, 0.04, 0.02), Vector3(0, 0.09, 0.64), steel)           # front sight
+	var m := Node3D.new()
+	m.position = Vector3(0, 0.05, 0.74)
+	g.add_child(m)
+	_muzzles["akm"] = m
+	return g
+
+
+## Compact SMG. Origin = right-hand grip.
+func _build_smg() -> Node3D:
+	var g := Node3D.new()
+	var black := _mat(Color(0.09, 0.09, 0.1))
+	var gray := _mat(Color(0.28, 0.29, 0.3))
+	_box(g, Vector3(0.06, 0.09, 0.3), Vector3(0, 0.05, 0.06), black)            # body
+	_box(g, Vector3(0.025, 0.025, 0.08), Vector3(0, 0.06, 0.24), gray)          # barrel
+	_box(g, Vector3(0.04, 0.11, 0.06), Vector3(0, -0.04, 0.0), black, Vector3(-0.25, 0, 0))  # grip
+	_box(g, Vector3(0.035, 0.16, 0.05), Vector3(0, -0.07, 0.12), gray)          # long magazine
+	_box(g, Vector3(0.03, 0.06, 0.04), Vector3(0, -0.02, 0.2), black)           # foregrip
+	_box(g, Vector3(0.03, 0.03, 0.18), Vector3(0, 0.04, -0.17), gray)           # folding stock
+	_box(g, Vector3(0.035, 0.045, 0.06), Vector3(0, 0.115, 0.06), black)        # sight
+	var m := Node3D.new()
+	m.position = Vector3(0, 0.06, 0.3)
+	g.add_child(m)
+	_muzzles["smg"] = m
+	return g
+
+
+## Bolt-action sniper with a scope. Origin = right-hand grip.
+func _build_sniper() -> Node3D:
+	var g := Node3D.new()
+	var steel := _mat(Color(0.12, 0.12, 0.13))
+	var olive := _mat(Color(0.3, 0.33, 0.22))
+	_box(g, Vector3(0.06, 0.07, 0.3), Vector3(0, 0.05, 0.06), steel)            # receiver
+	_box(g, Vector3(0.07, 0.08, 0.5), Vector3(0, 0.03, 0.3), olive)             # stock body
+	_box(g, Vector3(0.028, 0.028, 0.52), Vector3(0, 0.06, 0.78), steel)         # long barrel
+	_box(g, Vector3(0.04, 0.04, 0.06), Vector3(0, 0.06, 1.05), steel)           # muzzle brake
+	_box(g, Vector3(0.045, 0.12, 0.06), Vector3(0, -0.04, 0.0), olive, Vector3(-0.3, 0, 0))  # grip
+	_box(g, Vector3(0.06, 0.1, 0.3), Vector3(0, 0.02, -0.24), olive)            # butt stock
+	_box(g, Vector3(0.05, 0.05, 0.3), Vector3(0, 0.14, 0.08), steel)            # scope tube
+	_box(g, Vector3(0.065, 0.065, 0.05), Vector3(0, 0.14, 0.23), steel)         # scope lens
+	_box(g, Vector3(0.012, 0.03, 0.04), Vector3(0.04, 0.07, 0.02), steel, Vector3(0, 0, 0.6))  # bolt handle
+	_box(g, Vector3(0.04, 0.07, 0.06), Vector3(0, -0.02, 0.15), steel)          # magazine
+	var m := Node3D.new()
+	m.position = Vector3(0, 0.06, 1.09)
+	g.add_child(m)
+	_muzzles["sniper"] = m
 	return g
