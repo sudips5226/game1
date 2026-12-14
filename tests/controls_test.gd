@@ -280,6 +280,7 @@ func _physics_process(_delta: float) -> bool:
 	if frame == 1060:
 		check(player.weapon_id() == "smg" and player.mag_size() == 32, "SWAP switches to the SMG")
 		tap("nade_type")
+	if frame == 1064:
 		check(player.nade_type != "frag", "TYPE changes grenade (%s)" % player.nade_type)
 	if frame == 1070:
 		GameSettings.tuning.clear()
