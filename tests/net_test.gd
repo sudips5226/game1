@@ -26,6 +26,8 @@ var max_travel := {}
 var next_try_ms := 1000
 var tries := 0
 var found_by_search := false
+var others: Array = []         # soldiers run by the other phone, noted when the match starts
+var humans_at_start := 0
 
 
 func _initialize() -> void:
@@ -62,6 +64,9 @@ func _physics_process(_delta: float) -> bool:
 	if not hooked:
 		hooked = true
 		main.match_node.match_ended.connect(func(_w): ended = true)
+		var me0: Soldier = main.player
+		others = main.match_node.soldiers.filter(func(s): return s != me0 and (s.puppet or s.has_meta("human")))
+		humans_at_start = main.match_node.soldiers.filter(func(s): return s.has_meta("human")).size()
 		print("match started as %s on %s" % [main.player.display_name, main.arena.map_id])
 	for s in main.match_node.soldiers:
 		if s.alive:
@@ -117,16 +122,14 @@ func _finish() -> bool:
 			failures.append("the match didn't end")
 		var me: Soldier = main.player
 		print("me: %s team %d, kills %d, deaths %d" % [me.display_name, me.team, m.kills.get(me, 0), m.deaths.get(me, 0)])
-		var friends := m.soldiers.filter(func(s): return s != me and (s.puppet or s.has_meta("human")))
-		var moved := friends.filter(func(s): return max_travel.get(s, 0.0) > 6.0)
-		print("soldiers from the other phone: %d, moved more than 6 m: %d" % [friends.size(), moved.size()])
-		if friends.is_empty() or moved.is_empty():
+		var moved := others.filter(func(s): return max_travel.get(s, 0.0) > 6.0)
+		print("soldiers from the other phone: %d, moved more than 6 m: %d" % [others.size(), moved.size()])
+		if others.is_empty() or moved.is_empty():
 			failures.append("soldiers from the other phone never moved here")
 		if m.kills.get(me, 0) + m.deaths.get(me, 0) == 0:
 			failures.append("my soldier never killed or died")
-		var human_list: Array = m.soldiers.filter(func(s): return s.has_meta("human"))
-		if human_list.size() < 2:
-			failures.append("expected 2 players in the match, saw %d" % human_list.size())
+		if humans_at_start < 2:
+			failures.append("expected 2 players in the match, saw %d" % humans_at_start)
 		if not is_host:
 			print("found the host by searching the network: %s" % ("yes" if found_by_search else "no"))
 	if failures.is_empty():
