@@ -37,16 +37,18 @@ func _initialize() -> void:
 		elif arg.begins_with("--kills="):
 			kills = int(arg.get_slice("=", 1))
 	net = Net.get_or_create(self)
-	if is_host:
-		if not net.host():
-			failures.append("couldn't host a game")
-		print("hosting")
-	else:
-		net.start_scan()
 
 
 func _physics_process(_delta: float) -> bool:
 	frames += 1
+	if frames == 1:
+		# networking is only ready once the scene tree is running
+		if is_host:
+			if not net.host():
+				failures.append("couldn't host a game")
+			print("hosting")
+		else:
+			net.start_scan()
 	if not failures.is_empty() or frames > TIMEOUT_FRAMES:
 		return _finish()
 	if is_host:
