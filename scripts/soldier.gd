@@ -118,6 +118,8 @@ var _dead_time := 0.0
 var _shape: CollisionShape3D
 var _capsule: CapsuleShape3D
 var _tracer: MeshInstance3D
+var _ground_shadow: MeshInstance3D
+var _ground_y := 0.0
 var _tracer_left := 0.0
 var _flash: MeshInstance3D
 var _gun_audio: AudioStreamPlayer3D
@@ -172,6 +174,20 @@ func _build_visuals() -> void:
 	_tracer.visible = false
 	_tracer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_tracer)
+
+	# a soft shadow on the ground under the soldier (most lamps don't cast shadows, see Arena)
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(1.6, 1.6)
+	var mat: ShaderMaterial = Looks.contact_shadow().duplicate()
+	mat.set_shader_parameter("half_size", Vector2(0.12, 0.12))
+	mat.set_shader_parameter("spread", 0.55)
+	mat.set_shader_parameter("darkness", 0.55)
+	plane.material = mat
+	_ground_shadow = MeshInstance3D.new()
+	_ground_shadow.mesh = plane
+	_ground_shadow.top_level = true
+	_ground_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_ground_shadow)
 
 
 func current_height() -> float:
@@ -481,6 +497,12 @@ func _process(delta: float) -> void:
 		var reload_progress := 1.0 - reload_left / float(weapon("reload")) if reloading else -1.0
 		_model.animate(delta, local_vel, (on_ground() and not vaulting) or not alive, _stance, sprinting,
 			aim_pitch, reload_progress, not alive, _prone_blend)
+	if _ground_shadow:
+		if on_ground():
+			_ground_y = global_position.y
+		_ground_shadow.visible = visible and alive
+		_ground_shadow.global_position = Vector3(global_position.x, _ground_y + 0.012, global_position.z)
+		_ground_shadow.scale = Vector3.ONE * (1.0 + 0.8 * _prone_blend)
 	if _tracer_left > 0.0:
 		_tracer_left -= delta
 		if _tracer_left <= 0.0:
