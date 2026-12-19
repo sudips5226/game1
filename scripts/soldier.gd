@@ -484,7 +484,8 @@ func _update_stance(delta: float) -> void:
 	var h := current_height()
 	_capsule.height = h
 	_shape.position = Vector3(lean * LEAN_SHIFT * 0.5, h / 2, 0)
-	_visual.rotation.z = -lean * LEAN_ANGLE
+	# the Mixamo body bends at the waist to peek; the old one tips over as a whole
+	_visual.rotation.z = 0.0 if _model.mixamo else -lean * LEAN_ANGLE
 
 
 func _process(delta: float) -> void:
@@ -495,6 +496,8 @@ func _process(delta: float) -> void:
 	if visible:
 		var local_vel := _visual.global_basis.inverse() * velocity
 		var reload_progress := 1.0 - reload_left / float(weapon("reload")) if reloading else -1.0
+		_model.combat = aiming or trigger_held or absf(lean) > 0.05
+		_model.lean = lean
 		_model.animate(delta, local_vel, (on_ground() and not vaulting) or not alive, _stance, sprinting,
 			aim_pitch, reload_progress, not alive, _prone_blend)
 	if _ground_shadow:

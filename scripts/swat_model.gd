@@ -25,8 +25,15 @@ var _current_weapon := "rifle"
 
 
 var mixamo := false     # moving with the Mixamo rifle animations (when the build has them)
+## Set by the soldier each frame: aiming, shooting or peeking. Otherwise (Mixamo moves only) the body
+## turns to run the way it's going with the gun lowered, PUBG style; in a fight it faces the aim
+## and strafes.
+var combat := false
+var lean := 0.0         # peeking: -1 left, 1 right
 var _gait := ""
 var _deaths := 0
+var _turn := 0.0        # how far the body is turned from the aim towards the way it's moving
+var _since_fire := 9.0
 
 
 func build(team_color: Color) -> void:
@@ -203,7 +210,8 @@ const KICK := {"rifle": 0.25, "akm": 0.35, "smg": 0.18, "sniper": 0.9, "shotgun"
 func reset() -> void:
 	_death = 0.0
 	_kick = 0.0
-	rotation.x = 0.0
+	_turn = 0.0
+	rotation = Vector3.ZERO
 	position = Vector3.ZERO
 	tree.set("parameters/state/transition_request", "alive")
 	weapon_root.visible = true
@@ -211,6 +219,7 @@ func reset() -> void:
 
 
 func kick() -> void:
+	_since_fire = 0.0
 	_kick = minf(_kick + float(KICK.get(_current_weapon, 0.25)), 1.0)
 
 
@@ -241,7 +250,8 @@ func animate(delta: float, local_vel: Vector3, on_floor: bool, crouch: float, sp
 		_animate_swat(speed, dir, crouch)
 
 	_kick = move_toward(_kick, 0.0, delta * 5.0)
-	pose.aim_pitch = 0.0 if sprinting else aim_pitch
+	pose.aim_pitch = 0.0 if sprinting else aim_pitch * (1.0 - pose.lower)
+	pose.lean = lean
 	pose.crouch = crouch * (1.0 - prone)
 	pose.sprint = move_toward(pose.sprint, 1.0 if sprinting else 0.0, delta * 6.0)
 	pose.reload = reload
@@ -250,6 +260,7 @@ func animate(delta: float, local_vel: Vector3, on_floor: bool, crouch: float, sp
 
 	# prone: lie on the belly over the feet position, head up
 	rotation.x = -1.42 * prone
+	rotation.y = _turn
 	position = Vector3(0, 0.18 * prone, 0.9 * prone)
 	pose.prone = prone
 
@@ -258,19 +269,33 @@ func animate(delta: float, local_vel: Vector3, on_floor: bool, crouch: float, sp
 ## blend from the direction, and plays the clip just fast enough for the feet to keep up.
 func _animate_mixamo(delta: float, speed: float, dir: Vector2, on_floor: bool, crouch: float,
 		sprinting: bool, prone: float) -> void:
+	_since_fire += delta
+	var fighting := combat or _since_fire < 1.2 or prone > 0.3
+	var free := (not fighting or sprinting) and speed > 0.8 and on_floor
+	# turn the body towards the way it's moving (or back to the aim)
+	var heading := atan2(dir.x, dir.y)          # 0 = straight ahead, positive = to the right
+	var want := -heading if free else 0.0
+	_turn = lerp_angle(_turn, want, 1.0 - exp(-(9.0 if free else 14.0) * delta))
+	var local := heading + _turn                 # the way it's moving, seen from the body
+	var local_dir := Vector2(sin(local), cos(local))
+	pose.lower = move_toward(pose.lower, 1.0 if free else 0.0, delta * 5.0)
+
 	var gait := _gait
 	if crouch > 0.5 or prone > 0.5:
 		gait = "walk_crouching"
 	elif sprinting and speed > 3.0:
 		gait = "sprint"
+	elif free and (speed > 3.2 or (speed > 2.6 and _gait != "walk")):
+		gait = "sprint"      # an upright run with long strides, played slower
 	elif speed > 3.2 or (speed > 2.6 and _gait == "run"):
-		gait = "run"
+		gait = "run"         # the tactical jog with the gun up, for running while shooting
 	else:
 		gait = "walk"
 	if gait != _gait:
 		_gait = gait
 		tree.set("parameters/gait/transition_request", gait)
-	tree.set("parameters/" + gait + "/blend_position", dir)
+	var d: Vector2 = tree.get("parameters/" + gait + "/blend_position")
+	tree.set("parameters/" + gait + "/blend_position", d.lerp(local_dir, 1.0 - exp(-12.0 * delta)) if d != Vector2.ZERO else local_dir)
 	tree.set("parameters/idle/transition_request", "crouch" if crouch > 0.5 else "stand")
 	var moving := clampf((speed - 0.15) / 0.6, 0.0, 1.0)
 	var m: float = tree.get("parameters/move/blend_amount")

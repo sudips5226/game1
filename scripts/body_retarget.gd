@@ -157,16 +157,19 @@ const BUTT := Vector3(0.06, -0.02, 0.06)
 ## is in the animation, pointing where the soldier aims, and both hands are moved onto it.
 func _hold_gun_mixamo(globals: Array[Transform3D]) -> void:
 	var r := 0.0
-	var pitch := pose.aim_pitch - pose.sprint * 0.75 + pose.kick * 0.12 + pose.prone * 1.42
+	var low := maxf(pose.sprint, pose.lower * 0.7)     # running: gun lowered across the body
+	var pitch := pose.aim_pitch - low * 0.75 + pose.kick * 0.12 + pose.prone * 1.42
 	var wb := Basis(Vector3.RIGHT, -pitch)
-	if pose.sprint > 0.01:
-		wb = Basis(Vector3.UP, pose.sprint * 0.6) * wb
+	if low > 0.01:
+		wb = Basis(Vector3.UP, low * 0.6) * wb
+	if absf(pose.lean) > 0.01:
+		wb = Basis(Vector3.BACK, pose.lean * 0.25) * wb   # canted a little with the body when peeking
 	if pose.reload >= 0.0:
 		r = sin(clampf(pose.reload, 0.0, 1.0) * PI)
 		wb = wb * Basis(Vector3.BACK, -0.5 * r) * Basis(Vector3.RIGHT, 0.35 * r)
 	var shoulder := globals[_bone("Bip01 R UpperArm")].origin + BUTT
 	var origin := shoulder + wb * Vector3(0.0, -0.06, 0.2 - pose.kick * 0.06)
-	origin += Vector3(0.05, -0.08, -0.05) * pose.sprint
+	origin += Vector3(0.05, -0.08, -0.05) * low
 	weapon_root.transform = Transform3D(wb, origin)
 	var left := Vector3(0, -0.02, pose.grip_offset_left)
 	if r > 0.0:

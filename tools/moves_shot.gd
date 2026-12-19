@@ -4,17 +4,20 @@ extends SceneTree
 ## For each move: 6 frames across one cycle, from the side and from three-quarters behind.
 
 const MOVES := [
-	# [name, local velocity, crouch, sprinting, aim pitch, dead]
-	["idle", Vector3.ZERO, 0.0, false, 0.0, false],
-	["walk", Vector3(0, 0, -1.8), 0.0, false, 0.0, false],
-	["run", Vector3(0, 0, -5.0), 0.0, false, 0.0, false],
-	["run_left", Vector3(-4.2, 0, 0), 0.0, false, 0.0, false],
-	["run_back", Vector3(0, 0, 3.5), 0.0, false, 0.0, false],
-	["sprint", Vector3(0, 0, -7.0), 0.0, true, 0.0, false],
-	["crouch", Vector3.ZERO, 1.0, false, 0.0, false],
-	["crouch_walk", Vector3(0, 0, -2.5), 1.0, false, 0.0, false],
-	["aim_up", Vector3.ZERO, 0.0, false, 0.5, false],
-	["die", Vector3.ZERO, 0.0, false, 0.0, true],
+	# [name, local velocity, crouch, sprinting, aim pitch, dead, in a fight, peek]
+	["idle", Vector3.ZERO, 0.0, false, 0.0, false, false, 0.0],
+	["walk", Vector3(0, 0, -1.8), 0.0, false, 0.0, false, false, 0.0],
+	["run", Vector3(0, 0, -5.0), 0.0, false, 0.0, false, false, 0.0],
+	["run_diagonal", Vector3(3.3, 0, -3.3), 0.0, false, 0.0, false, false, 0.0],
+	["run_shooting", Vector3(0, 0, -5.0), 0.0, false, 0.0, false, true, 0.0],
+	["run_diagonal_shooting", Vector3(3.3, 0, -3.3), 0.0, false, 0.0, false, true, 0.0],
+	["run_left_shooting", Vector3(-4.2, 0, 0), 0.0, false, 0.0, false, true, 0.0],
+	["sprint", Vector3(0, 0, -7.0), 0.0, true, 0.0, false, false, 0.0],
+	["crouch", Vector3.ZERO, 1.0, false, 0.0, false, false, 0.0],
+	["crouch_walk", Vector3(0, 0, -2.5), 1.0, false, 0.0, false, false, 0.0],
+	["peek_right", Vector3.ZERO, 0.0, false, 0.0, false, true, 1.0],
+	["peek_left", Vector3.ZERO, 0.0, false, 0.0, false, true, -1.0],
+	["die", Vector3.ZERO, 0.0, false, 0.0, true, false, 0.0],
 ]
 const FRAMES := 6
 
@@ -73,6 +76,8 @@ func _process(delta: float) -> bool:
 		return true
 	var m: Array = MOVES[move]
 	var dt := 1.0 / 30.0
+	model.combat = m[6]
+	model.lean = m[7]
 	model.animate(dt, m[1], true, m[2], m[3], m[4], -1.0, m[5])
 	t += dt
 	# let the move settle for a second, then take frames over 0.6 s (or 3 s for dying)
@@ -83,7 +88,7 @@ func _process(delta: float) -> bool:
 		return false
 	if phase == 1:
 		var side := shot % 2 == 0
-		var p := Vector3(3.2, 1.1, 0) if side else Vector3(1.8, 1.6, 2.6)
+		var p := Vector3(3.2, 1.1, 0) if side else Vector3(0.6, 1.7, 3.2)
 		cam.look_at_from_position(p, Vector3(0, 0.95, 0))
 		phase = 2
 		return false
@@ -98,6 +103,7 @@ func _process(delta: float) -> bool:
 			t = 0.0
 			move += 1
 			model.reset()
+			model.lean = 0.0
 			model.animate(dt, Vector3.ZERO, true, 0.0, false, 0.0, -1.0, false)
 	return false
 
