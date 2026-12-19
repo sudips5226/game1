@@ -12,6 +12,10 @@ permissions:
 
 env:
   GODOT_VERSION: "4.4.1"
+  # The Mixamo animations live in the private repo game1-anims (their licence doesn't allow sharing
+  # the raw files publicly). Each job copies them into assets/anims using the ANIMS_TOKEN secret,
+  # a read-only token for that one repo. Without the secret the game falls back to its old moves.
+  HAS_ANIMS: ${{ secrets.ANIMS_TOKEN != '' }}
 
 jobs:
   # Plays whole bot-only matches on Linux, faster than real time.
@@ -21,6 +25,14 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+
+      - name: Get the animations (private repo game1-anims)
+        if: env.HAS_ANIMS == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: sudips5226/game1-anims
+          token: ${{ secrets.ANIMS_TOKEN }}
+          path: assets/anims
 
       - name: Download Godot
         run: |
@@ -81,6 +93,14 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+
+      - name: Get the animations (private repo game1-anims)
+        if: env.HAS_ANIMS == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: sudips5226/game1-anims
+          token: ${{ secrets.ANIMS_TOKEN }}
+          path: assets/anims
 
       - name: Use the newest stable Xcode on the runner
         run: |
