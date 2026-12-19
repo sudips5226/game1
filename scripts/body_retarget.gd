@@ -170,14 +170,43 @@ func _hold_gun_mixamo(globals: Array[Transform3D]) -> void:
 	var shoulder := globals[_bone("Bip01 R UpperArm")].origin + BUTT
 	var origin := shoulder + wb * Vector3(0.0, -0.06, 0.2 - pose.kick * 0.06)
 	origin += Vector3(0.05, -0.08, -0.05) * low
-	weapon_root.transform = Transform3D(wb, origin)
+	var placed := Transform3D(wb, origin)
+	var hand := _bone("Bip01 R Hand")
+	# reloading or getting down/up: the animation moves the arms, and the gun goes with the
+	# right hand, held the way it was last held
+	var c := clampf(pose.carry, 0.0, 1.0)
+	if c > 0.001 and _has_grip:
+		var carried := globals[hand] * _grip
+		placed = placed.interpolate_with(carried, c)
+	weapon_root.transform = placed
 	var left := Vector3(0, -0.02, pose.grip_offset_left)
 	if r > 0.0:
 		left = left.lerp(Vector3(0.05, -0.2, 0.15), r)
-	_ik(globals, _bone("Bip01 R UpperArm"), _bone("Bip01 R Forearm"), _bone("Bip01 R Hand"),
-		weapon_root.transform * pose.right_hand_local, Vector3(-1, -0.7, -0.3))
-	_ik(globals, _bone("Bip01 L UpperArm"), _bone("Bip01 L Forearm"), _bone("Bip01 L Hand"),
-		weapon_root.transform * left, Vector3(0.8, -1, -0.2))
+	_ik_weighted(globals, _bone("Bip01 R UpperArm"), _bone("Bip01 R Forearm"), hand,
+		placed * pose.right_hand_local, Vector3(-1, -0.7, -0.3), 1.0 - c)
+	_ik_weighted(globals, _bone("Bip01 L UpperArm"), _bone("Bip01 L Forearm"), _bone("Bip01 L Hand"),
+		placed * left, Vector3(0.8, -1, -0.2), 1.0 - c)
+	if c < 0.001:
+		_grip = globals[hand].affine_inverse() * placed
+		_has_grip = true
+
+
+var _grip := Transform3D()
+var _has_grip := false
+
+
+## Two-bone IK blended with the animated arm: weight 1 = all IK, 0 = as animated.
+func _ik_weighted(globals: Array[Transform3D], a: int, b: int, c: int, target_pos: Vector3, pole: Vector3, weight: float) -> void:
+	if weight <= 0.001 or a < 0 or b < 0 or c < 0:
+		return
+	if weight >= 0.999:
+		_ik(globals, a, b, c, target_pos, pole)
+		return
+	var before := [globals[a], globals[b], globals[c]]
+	_ik(globals, a, b, c, target_pos, pole)
+	var ids := [a, b, c]
+	for i in 3:
+		globals[ids[i]] = (before[i] as Transform3D).interpolate_with(globals[ids[i]], weight)
 
 var pose: SwatPose            # the SWAT pose modifier, for where the gun and hands go
 var weapon_root: Node3D

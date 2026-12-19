@@ -4,20 +4,27 @@ extends SceneTree
 ## For each move: 6 frames across one cycle, from the side and from three-quarters behind.
 
 const MOVES := [
-	# [name, local velocity, crouch, sprinting, aim pitch, dead, in a fight, peek]
-	["idle", Vector3.ZERO, 0.0, false, 0.0, false, false, 0.0],
-	["walk", Vector3(0, 0, -1.8), 0.0, false, 0.0, false, false, 0.0],
-	["run", Vector3(0, 0, -5.0), 0.0, false, 0.0, false, false, 0.0],
-	["run_diagonal", Vector3(3.3, 0, -3.3), 0.0, false, 0.0, false, false, 0.0],
-	["run_shooting", Vector3(0, 0, -5.0), 0.0, false, 0.0, false, true, 0.0],
-	["run_diagonal_shooting", Vector3(3.3, 0, -3.3), 0.0, false, 0.0, false, true, 0.0],
-	["run_left_shooting", Vector3(-4.2, 0, 0), 0.0, false, 0.0, false, true, 0.0],
-	["sprint", Vector3(0, 0, -7.0), 0.0, true, 0.0, false, false, 0.0],
-	["crouch", Vector3.ZERO, 1.0, false, 0.0, false, false, 0.0],
-	["crouch_walk", Vector3(0, 0, -2.5), 1.0, false, 0.0, false, false, 0.0],
-	["peek_right", Vector3.ZERO, 0.0, false, 0.0, false, true, 1.0],
-	["peek_left", Vector3.ZERO, 0.0, false, 0.0, false, true, -1.0],
-	["die", Vector3.ZERO, 0.0, false, 0.0, true, false, 0.0],
+	# [name, local velocity, crouch, sprinting, aim pitch, dead, in a fight, peek, extra]
+	# extra: "prone" lies down, "down"/"up" get down/up over the frames, "reload" reloads over
+	# the frames, "throw" pulls the pin then throws
+	["idle", Vector3.ZERO, 0.0, false, 0.0, false, false, 0.0, ""],
+	["run", Vector3(0, 0, -5.0), 0.0, false, 0.0, false, false, 0.0, ""],
+	["run_diagonal", Vector3(3.3, 0, -3.3), 0.0, false, 0.0, false, false, 0.0, ""],
+	["run_shooting", Vector3(0, 0, -5.0), 0.0, false, 0.0, false, true, 0.0, ""],
+	["sprint", Vector3(0, 0, -7.0), 0.0, true, 0.0, false, false, 0.0, ""],
+	["crouch_walk", Vector3(0, 0, -2.5), 1.0, false, 0.0, false, false, 0.0, ""],
+	["peek_right", Vector3.ZERO, 0.0, false, 0.0, false, true, 1.0, ""],
+	["go_prone", Vector3.ZERO, 1.0, false, 0.0, false, true, 0.0, "down"],
+	["prone", Vector3.ZERO, 1.0, false, 0.0, false, true, 0.0, "prone"],
+	["crawl", Vector3(0, 0, -1.1), 1.0, false, 0.0, false, false, 0.0, "prone"],
+	["crawl_left", Vector3(-1.0, 0, 0), 1.0, false, 0.0, false, false, 0.0, "prone"],
+	["crawl_back", Vector3(0, 0, 0.8), 1.0, false, 0.0, false, false, 0.0, "prone"],
+	["get_up", Vector3.ZERO, 1.0, false, 0.0, false, true, 0.0, "up"],
+	["reload", Vector3.ZERO, 0.0, false, 0.0, false, true, 0.0, "reload"],
+	["reload_walk", Vector3(0, 0, -1.8), 0.0, false, 0.0, false, true, 0.0, "reload"],
+	["prone_reload", Vector3.ZERO, 1.0, false, 0.0, false, true, 0.0, "prone reload"],
+	["throw", Vector3.ZERO, 0.0, false, 0.0, false, true, 0.0, "throw"],
+	["die", Vector3.ZERO, 0.0, false, 0.0, true, false, 0.0, ""],
 ]
 const FRAMES := 6
 
@@ -76,13 +83,27 @@ func _process(delta: float) -> bool:
 		return true
 	var m: Array = MOVES[move]
 	var dt := 1.0 / 30.0
+	var extra: String = m[8]
+	var timed := extra in ["down", "up", "reload", "prone reload", "throw"]
+	var span := 2.4 if m[5] or timed else 0.6
+	var start := 1.0 if not (m[5] or timed) else 0.05
+	var f := clampf((t - start) / span, 0.0, 1.0)     # how far through the frames
+	var prone := 0.0
+	var reload := -1.0
+	match extra:
+		"prone", "prone reload":
+			prone = 1.0
+		"down":
+			prone = clampf(f * 1.2, 0.0, 1.0)
+		"up":
+			prone = 1.0 - clampf(f * 1.2, 0.0, 1.0)
+	if extra.ends_with("reload"):
+		reload = f
+	model.cooking = extra == "throw" and f < 0.35
 	model.combat = m[6]
 	model.lean = m[7]
-	model.animate(dt, m[1], true, m[2], m[3], m[4], -1.0, m[5])
+	model.animate(dt, m[1], true, m[2], m[3], m[4], reload, m[5], prone)
 	t += dt
-	# let the move settle for a second, then take frames over 0.6 s (or 3 s for dying)
-	var span := 2.4 if m[5] else 0.6
-	var start := 1.0 if not m[5] else 0.05
 	if t >= start + span * shot / float(FRAMES) and phase == 0:
 		phase = 1
 		return false
@@ -104,6 +125,7 @@ func _process(delta: float) -> bool:
 			move += 1
 			model.reset()
 			model.lean = 0.0
+			model.cooking = false
 			model.animate(dt, Vector3.ZERO, true, 0.0, false, 0.0, -1.0, false)
 	return false
 

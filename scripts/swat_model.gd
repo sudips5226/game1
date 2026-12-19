@@ -34,6 +34,13 @@ var _gait := ""
 var _deaths := 0
 var _turn := 0.0        # how far the body is turned from the aim towards the way it's moving
 var _since_fire := 9.0
+var cooking := false    # set by the soldier: a grenade's pin is out
+var _was_cooking := false
+var _throw := -1.0      # seconds into a throw after the grenade left the hand, or -1
+var _last_prone := 0.0
+var _prone_clips := false
+var _reload_clip := false
+var _throw_clip := false
 
 
 func build(team_color: Color) -> void:
@@ -160,6 +167,11 @@ func _build_tree(player: AnimationPlayer) -> void:
 		tree.active = true
 		tree.set("parameters/state/transition_request", "alive")
 		_deaths = MixamoMoves.DEATHS.size()
+		_prone_clips = MixamoMoves.has_prone()
+		_reload_clip = MixamoMoves.has_reload()
+		_throw_clip = MixamoMoves.has_throw()
+		if _prone_clips:
+			tree.set("parameters/body/transition_request", "standing")
 		return
 	var root := AnimationNodeBlendTree.new()
 
@@ -211,11 +223,28 @@ func reset() -> void:
 	_death = 0.0
 	_kick = 0.0
 	_turn = 0.0
+	_throw = -1.0
+	cooking = false
+	_was_cooking = false
+	_last_prone = 0.0
+	if mixamo:
+		for layer in ["reload", "nade"]:
+			if tree.get("parameters/%s/blend_amount" % layer) != null:
+				tree.set("parameters/%s/blend_amount" % layer, 0.0)
+		if _prone_clips:
+			tree.set("parameters/body/transition_request", "standing")
+		pose.carry = 0.0
 	rotation = Vector3.ZERO
 	position = Vector3.ZERO
 	tree.set("parameters/state/transition_request", "alive")
 	weapon_root.visible = true
 	pose.active = true
+
+
+## A flinch of the chest and head when hit (Mixamo moves only).
+func flinch() -> void:
+	if mixamo and MixamoMoves.has_flinch() and _death == 0.0:
+		tree.set("parameters/flinch/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 
 
 func kick() -> void:
@@ -227,7 +256,9 @@ func animate(delta: float, local_vel: Vector3, on_floor: bool, crouch: float, sp
 		aim_pitch: float, reload: float, dead: bool, prone := 0.0) -> void:
 	if dead:
 		if _death == 0.0:
-			if mixamo:
+			if mixamo and _prone_clips and prone > 0.5:
+				tree.set("parameters/crawl_pace/scale", 0.0)    # lying down already: stay still
+			elif mixamo:
 				var pick := randi() % _deaths
 				if crouch > 0.5:
 					pick = _deaths - 1     # the crouching death
@@ -246,6 +277,7 @@ func animate(delta: float, local_vel: Vector3, on_floor: bool, crouch: float, sp
 	var dir := flat / maxf(speed, 0.01)
 	if mixamo:
 		_animate_mixamo(delta, speed, dir, on_floor, crouch, sprinting, prone)
+		_animate_hands(delta, reload, prone)
 	else:
 		_animate_swat(speed, dir, crouch)
 
@@ -254,9 +286,16 @@ func animate(delta: float, local_vel: Vector3, on_floor: bool, crouch: float, sp
 	pose.lean = lean
 	pose.crouch = crouch * (1.0 - prone)
 	pose.sprint = move_toward(pose.sprint, 1.0 if sprinting else 0.0, delta * 6.0)
-	pose.reload = reload
+	pose.reload = -1.0 if _reload_clip else reload
 	pose.kick = _kick
 	pose.airborne = not on_floor
+	if _prone_clips:
+		# the prone clips lie down themselves; the chest stays on the ground
+		pose.aim_pitch *= 1.0 - 0.7 * prone
+		rotation = Vector3(0, _turn, 0)
+		position = Vector3.ZERO
+		pose.prone = 0.0
+		return
 
 	# prone: lie on the belly over the feet position, head up
 	rotation.x = -1.42 * prone
@@ -270,11 +309,21 @@ func animate(delta: float, local_vel: Vector3, on_floor: bool, crouch: float, sp
 func _animate_mixamo(delta: float, speed: float, dir: Vector2, on_floor: bool, crouch: float,
 		sprinting: bool, prone: float) -> void:
 	_since_fire += delta
-	var fighting := combat or _since_fire < 1.2 or prone > 0.3
+	var lying := _prone_clips and prone > 0.5
+	var fighting := combat or _since_fire < 1.2 or (prone > 0.3 and not _prone_clips)
 	var free := (not fighting or sprinting) and speed > 0.8 and on_floor
 	# turn the body towards the way it's moving (or back to the aim)
 	var heading := atan2(dir.x, dir.y)          # 0 = straight ahead, positive = to the right
 	var want := -heading if free else 0.0
+	if lying:
+		# there's no sideways crawl: the body turns to crawl that way (backwards for behind)
+		free = speed > 0.3
+		if not free:
+			want = 0.0
+		elif absf(heading) < 2.0:
+			want = -heading
+		else:
+			want = -(heading - signf(heading) * PI)
 	_turn = lerp_angle(_turn, want, 1.0 - exp(-(9.0 if free else 14.0) * delta))
 	var local := heading + _turn                 # the way it's moving, seen from the body
 	var local_dir := Vector2(sin(local), cos(local))
@@ -304,6 +353,84 @@ func _animate_mixamo(delta: float, speed: float, dir: Vector2, on_floor: bool, c
 	tree.set("parameters/pace/scale", clampf(speed / clip_speed, 0.6, 1.6) if speed > 0.3 else 1.0)
 	var a: float = tree.get("parameters/air/blend_amount")
 	tree.set("parameters/air/blend_amount", move_toward(a, 0.0 if on_floor else 1.0, delta * 5.0))
+	if _prone_clips:
+		_animate_prone(delta, speed, local_dir, prone)
+
+
+## Lying down, crawling, and getting down or up (the clips are seeked to the game's prone timing).
+func _animate_prone(delta: float, speed: float, local_dir: Vector2, prone: float) -> void:
+	var body := "standing"
+	if prone >= 0.999:
+		body = "prone"
+	elif prone > 0.001:
+		body = "down" if prone >= _last_prone else "up"
+	_last_prone = prone
+	if tree.get("parameters/body/current_state") != body:
+		tree.set("parameters/body/transition_request", body)
+	if body == "down":
+		tree.set("parameters/down/seek_request", prone * MixamoMoves.length_of("Crouch To Prone") * 0.98)
+	elif body == "up":
+		tree.set("parameters/up/seek_request", (1.0 - prone) * MixamoMoves.length_of("Rifle Prone To Kneel") * 0.98)
+	var crawl := 0.0
+	if speed > 0.3:
+		crawl = 1.0 if local_dir.y >= 0.0 else -1.0
+	var c: float = tree.get("parameters/crawl/blend_amount")
+	tree.set("parameters/crawl/blend_amount", move_toward(c, crawl, delta * 4.0))
+	var clip_speed: float = MixamoMoves.CRAWLS["Prone Forward" if crawl >= 0.0 else "Crawl Backwards In Prone"]
+	tree.set("parameters/crawl_pace/scale", clampf(speed / clip_speed, 0.8, 2.6) if speed > 0.3 else 1.0)
+	# the gun goes with the hands while getting down or up
+	var changing := 1.0 if body == "down" or body == "up" else 0.0
+	_carry_changing = move_toward(_carry_changing, changing, delta * 8.0)
+
+
+var _carry_changing := 0.0
+
+
+## Reloading and grenades (upper body), and how much the gun is carried by the hand.
+func _animate_hands(delta: float, reload: float, prone: float) -> void:
+	var lying := prone > 0.5
+	var r := 0.0
+	if _reload_clip:
+		var reloading := reload >= 0.0
+		var amount: float = tree.get("parameters/reload/blend_amount")
+		amount = move_toward(amount, 1.0 if reloading else 0.0, delta * 6.0)
+		tree.set("parameters/reload/blend_amount", amount)
+		if reloading:
+			var kind := "prone" if lying and _prone_clips else "stand"
+			if tree.get("parameters/reload_kind/current_state") != kind:
+				tree.set("parameters/reload_kind/transition_request", kind)
+			var clip: String = MixamoMoves.RELOADS[1 if kind == "prone" else 0]
+			tree.set("parameters/reload_seek/seek_request", clampf(reload, 0.0, 1.0) * MixamoMoves.length_of(clip) * 0.98)
+		r = amount
+	var g := 0.0
+	if _throw_clip:
+		var clip: String = MixamoMoves.THROWS[1 if lying and _prone_clips else 0]
+		var times: Array = MixamoMoves.THROW_TIMES[clip]
+		if _was_cooking and not cooking and _death == 0.0:
+			_throw = 0.0               # the grenade just left the hand
+		_was_cooking = cooking
+		var t := -1.0
+		if cooking:
+			t = times[0]
+		elif _throw >= 0.0:
+			_throw += delta
+			t = times[0] + _throw * 1.4
+			if t >= times[1]:
+				_throw = -1.0
+				t = -1.0
+		var amount: float = tree.get("parameters/nade/blend_amount")
+		amount = move_toward(amount, 1.0 if t >= 0.0 else 0.0, delta * 6.0)
+		tree.set("parameters/nade/blend_amount", amount)
+		if t >= 0.0:
+			var kind := "prone" if lying and _prone_clips else "stand"
+			if tree.get("parameters/nade_kind/current_state") != kind:
+				tree.set("parameters/nade_kind/transition_request", kind)
+			# while the pin is out, ease towards the drawn-back pose
+			tree.set("parameters/nade_seek/seek_request", t)
+		g = amount
+		# the gun is slung while throwing
+		weapon_root.visible = g < 0.3
+	pose.carry = maxf(r, _carry_changing)
 
 
 func _animate_swat(speed: float, dir: Vector2, crouch: float) -> void:

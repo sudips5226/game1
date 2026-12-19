@@ -21,10 +21,47 @@ const IDLES := ["idle aiming", "idle crouching aiming"]
 const DEATHS := ["death from the front", "death from front headshot", "death from the back",
 	"death from back headshot", "death from right", "death crouching headshot front"]
 const HIPS := "Skeleton3D:mixamorig_Hips"
+## Optional extras (the second set of downloads); each is used only if its files are there.
+const PRONE := ["Prone Idle", "Prone Forward", "Crawl Backwards In Prone", "Crouch To Prone", "Rifle Prone To Kneel"]
+const CRAWLS := {"Prone Forward": 0.22, "Crawl Backwards In Prone": 0.41}    # metres per second
+const RELOADS := ["reloading", "Prone Reloading"]
+const THROWS := ["toss grenade", "Throw Grenade"]
+## In each throw: when the arm is drawn back (held while the pin is out), and when it has finished.
+const THROW_TIMES := {"toss grenade": [1.2, 2.5], "Throw Grenade": [1.45, 2.7]}
+const FLINCH := "hit reaction"
 
 static var _library: AnimationLibrary
 static var _checked := false
 static var _available := false
+
+
+static func has_all(names: Array) -> bool:
+	for n in names:
+		if not ResourceLoader.exists(DIR + n + ".fbx"):
+			return false
+	return true
+
+
+static func has_prone() -> bool:
+	return available() and has_all(PRONE)
+
+
+static func has_reload() -> bool:
+	return available() and has_all(RELOADS)
+
+
+static func has_throw() -> bool:
+	return available() and has_all(THROWS)
+
+
+static func has_flinch() -> bool:
+	return available() and has_all([FLINCH])
+
+
+## How long a clip in the library lasts.
+static func length_of(clip: String) -> float:
+	var a := library().get_animation(clip)
+	return a.length if a else 1.0
 
 
 static func available() -> bool:
@@ -43,6 +80,9 @@ static func library() -> AnimationLibrary:
 	names.append_array(IDLES)
 	names.append_array(DEATHS)
 	names.append("jump loop")
+	for extra in [PRONE, RELOADS, THROWS, [FLINCH]]:
+		if has_all(extra):
+			names.append_array(extra)
 	for g in GAITS:
 		for d in DIRECTIONS:
 			names.append("%s %s" % [g, d[0]])
@@ -60,7 +100,8 @@ static func library() -> AnimationLibrary:
 			for b in ["Hips", "LeftUpLeg", "LeftLeg", "LeftFoot", "RightUpLeg", "RightLeg", "RightFoot"]:
 				rests[b] = sk.get_bone_rest(sk.find_bone("mixamorig_" + b))
 		node.free()
-		var moving := not n.begins_with("death")
+		var moving := not n.begins_with("death") and not n in ["Crouch To Prone", "Rifle Prone To Kneel"] \
+			and not n in RELOADS and not n in THROWS and n != FLINCH
 		if moving:
 			a.loop_mode = Animation.LOOP_LINEAR
 			_remove_travel(a)
@@ -231,12 +272,85 @@ static func make_tree() -> AnimationNodeBlendTree:
 	root.add_node("air", air, Vector2(900, 300))
 	root.connect_node("air", 0, "move")
 	root.connect_node("air", 1, "jump")
+	var last := "air"
+
+	# lying down: crawl back (-1), still (0), crawl forward (1); getting down and up are played
+	# by hand (seeked) so they keep in step with the game's own timing
+	if has_all(PRONE):
+		var crawl := AnimationNodeBlend3.new()
+		root.add_node("crawl", crawl, Vector2(700, 900))
+		for c in [["crawl_back", "Crawl Backwards In Prone", 0], ["prone_idle", "Prone Idle", 1], ["crawl_fwd", "Prone Forward", 2]]:
+			var n := AnimationNodeAnimation.new()
+			n.animation = c[1]
+			root.add_node(c[0], n, Vector2(500, 900 + c[2] * 100))
+			root.connect_node("crawl", c[2], c[0])
+		var crawl_pace := AnimationNodeTimeScale.new()
+		root.add_node("crawl_pace", crawl_pace, Vector2(900, 900))
+		root.connect_node("crawl_pace", 0, "crawl")
+		for c in [["down", "Crouch To Prone"], ["up", "Rifle Prone To Kneel"]]:
+			var n := AnimationNodeAnimation.new()
+			n.animation = c[1]
+			root.add_node(c[0] + "_clip", n, Vector2(700, 1300))
+			var seek := AnimationNodeTimeSeek.new()
+			root.add_node(c[0], seek, Vector2(900, 1300))
+			root.connect_node(c[0], 0, c[0] + "_clip")
+		var body := AnimationNodeTransition.new()
+		body.xfade_time = 0.2
+		for i in 4:
+			body.add_input(["standing", "prone", "down", "up"][i])
+		root.add_node("body", body, Vector2(1100, 600))
+		root.connect_node("body", 0, last)
+		root.connect_node("body", 1, "crawl_pace")
+		root.connect_node("body", 2, "down")
+		root.connect_node("body", 3, "up")
+		last = "body"
+
+	# reloading and throwing: the upper body plays the clip (seeked to match the game's timing),
+	# the legs keep moving
+	for layer in [["reload", RELOADS], ["nade", THROWS]]:
+		var clips: Array = layer[1]
+		if not has_all(clips):
+			continue
+		var id: String = layer[0]
+		var kind := AnimationNodeTransition.new()
+		kind.xfade_time = 0.2
+		kind.add_input("stand")
+		kind.add_input("prone")
+		root.add_node(id + "_kind", kind, Vector2(1100, 1500))
+		for i in 2:
+			var n := AnimationNodeAnimation.new()
+			n.animation = clips[i]
+			root.add_node("%s_%d" % [id, i], n, Vector2(900, 1500 + i * 100))
+			root.connect_node(id + "_kind", i, "%s_%d" % [id, i])
+		var seek := AnimationNodeTimeSeek.new()
+		root.add_node(id + "_seek", seek, Vector2(1300, 1500))
+		root.connect_node(id + "_seek", 0, id + "_kind")
+		var mix := AnimationNodeBlend2.new()
+		_upper_body(mix, false)
+		root.add_node(id, mix, Vector2(1500, 600))
+		root.connect_node(id, 0, last)
+		root.connect_node(id, 1, id + "_seek")
+		last = id
+
+	# flinching when hit: the chest and head only, so the hands stay on the gun
+	if has_all([FLINCH]):
+		var n := AnimationNodeAnimation.new()
+		n.animation = FLINCH
+		root.add_node("flinch_clip", n, Vector2(1500, 900))
+		var shot := AnimationNodeOneShot.new()
+		shot.fadein_time = 0.05
+		shot.fadeout_time = 0.15
+		_upper_body(shot, true)
+		root.add_node("flinch", shot, Vector2(1700, 600))
+		root.connect_node("flinch", 0, last)
+		root.connect_node("flinch", 1, "flinch_clip")
+		last = "flinch"
 
 	var state := AnimationNodeTransition.new()
 	state.xfade_time = 0.15
 	state.add_input("alive")
-	root.add_node("state", state, Vector2(1100, 300))
-	root.connect_node("state", 0, "air")
+	root.add_node("state", state, Vector2(1900, 300))
+	root.connect_node("state", 0, last)
 	for i in DEATHS.size():
 		var n := AnimationNodeAnimation.new()
 		n.animation = DEATHS[i]
@@ -245,3 +359,20 @@ static func make_tree() -> AnimationNodeBlendTree:
 		root.connect_node("state", i + 1, "death_%d" % i)
 	root.connect_node("output", 0, "state")
 	return root
+
+
+## Limits a blend to the upper body: spine, neck, head and, unless torso_only, the arms and hands.
+static func _upper_body(node: AnimationNode, torso_only: bool) -> void:
+	node.filter_enabled = true
+	var sk: Skeleton3D = null
+	var scene: PackedScene = load(DIR + "idle aiming.fbx")
+	var tmp := scene.instantiate()
+	sk = tmp.find_children("*", "Skeleton3D", true, false)[0]
+	for i in sk.get_bone_count():
+		var b := sk.get_bone_name(i)
+		var upper := b.contains("Spine") or b.contains("Neck") or b.contains("Head")
+		if not torso_only:
+			upper = upper or b.contains("Shoulder") or b.contains("Arm") or b.contains("Hand")
+		if upper and not (torso_only and b.contains("Hand")):
+			node.set_filter_path(NodePath("Skeleton3D:" + b), true)
+	tmp.free()

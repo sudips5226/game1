@@ -497,6 +497,7 @@ func _process(delta: float) -> void:
 		var local_vel := _visual.global_basis.inverse() * velocity
 		var reload_progress := 1.0 - reload_left / float(weapon("reload")) if reloading else -1.0
 		_model.combat = aiming or trigger_held or absf(lean) > 0.05
+		_model.cooking = cooking
 		_model.lean = lean
 		_model.animate(delta, local_vel, (on_ground() and not vaulting) or not alive, _stance, sprinting,
 			aim_pitch, reload_progress, not alive, _prone_blend)
@@ -727,6 +728,7 @@ func take_damage(amount: float, attacker: Soldier, headshot := false, weapon_use
 	last_attacker = attacker
 	last_damage_weapon = weapon_used if weapon_used != "" else (attacker.weapon_id() if attacker else "")
 	last_hurt_time = _now()
+	_model.flinch()
 	damaged.emit(amount, attacker)
 	if health <= 0.0:
 		_die(attacker, headshot)

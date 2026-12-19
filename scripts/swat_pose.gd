@@ -23,6 +23,7 @@ var right_hand_local := Vector3(0, -0.03, -0.01)
 var holding := false                   # true while the gun is out and in both hands
 var lower := 0.0                       # gun lowered while running out of a fight (Mixamo moves)
 var lean := 0.0                        # peeking: -1 left, 1 right (Mixamo moves)
+var carry := 0.0                       # 1 = the gun goes with the right hand (reloading, lying down)
 
 var _ids := {}
 var _len := {}
