@@ -272,6 +272,8 @@ func _settings_input(event: InputEvent) -> void:
 					GameSettings.shadows = not GameSettings.shadows
 					for sun in get_tree().get_nodes_in_group("sun"):
 						sun.shadow_enabled = GameSettings.shadows
+						if sun.has_meta("indoor"):
+							sun.visible = GameSettings.shadows
 		elif defs[i][2] == "tune":
 			var spec: Dictionary = GameSettings.TUNING[id]
 			if r.minus.has_point(pos):

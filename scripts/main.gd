@@ -220,21 +220,63 @@ func _save_difficulty(difficulty: int) -> void:
 
 func _build_environment() -> void:
 	var info: Dictionary = arena.info
+	var indoor: bool = info.roof
 	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = info.sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = info.ambient
-	env.ambient_light_energy = info.ambient_energy
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	# sky: seen through the skylights indoors, everywhere outdoors
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.32, 0.50, 0.78)
+	sky_mat.sky_horizon_color = Color(0.70, 0.76, 0.84)
+	sky_mat.ground_horizon_color = Color(0.55, 0.55, 0.55)
+	sky_mat.ground_bottom_color = Color(0.25, 0.24, 0.22)
+	sky_mat.sky_energy_multiplier = 1.6 if indoor else 1.0
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	sky.radiance_size = Sky.RADIANCE_SIZE_64
+	env.sky = sky
+	env.background_mode = Environment.BG_SKY
+	if indoor:
+		# indoors the light comes from the lamps, the skylights and the reflection probe
+		env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		env.ambient_light_color = Color(0.56, 0.56, 0.55)
+		env.ambient_light_energy = 0.75
+		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	else:
+		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+		env.ambient_light_sky_contribution = 0.8
+		env.ambient_light_energy = 1.0
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.0
+	env.tonemap_white = 6.0
+	# a soft bloom around lamps and sunlit patches
+	env.glow_enabled = true
+	env.glow_intensity = 0.35
+	env.glow_strength = 1.0
+	env.glow_bloom = 0.04
+	env.glow_hdr_threshold = 1.1
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	# dusty air: far things fade a little
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.62, 0.58, 0.52) if indoor else Color(0.70, 0.76, 0.84)
+	env.fog_density = 0.006 if indoor else 0.004
+	env.fog_sky_affect = 0.0
+	env.adjustment_enabled = true
+	env.adjustment_contrast = 1.08
+	env.adjustment_saturation = 1.05
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
 	add_child(world_env)
 
 	sun = DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-55, 35, 0)
-	sun.light_energy = info.sun_energy
+	sun.rotation_degrees = Arena.SUN_ROTATION
+	sun.light_color = Color(1.0, 0.94, 0.84)
+	sun.light_energy = info.sun_energy * (1.7 if indoor else 1.4)
 	sun.shadow_enabled = GameSettings.shadows
+	sun.shadow_blur = 1.5
 	sun.add_to_group("sun")
 	sun.directional_shadow_max_distance = 60.0
+	if indoor:
+		# indoors the sun only gets in through the skylights, which needs shadows:
+		# with shadows off, leave the sun out and let the lamps light the room
+		sun.set_meta("indoor", true)
+		sun.visible = GameSettings.shadows
 	add_child(sun)
