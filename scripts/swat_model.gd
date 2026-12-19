@@ -33,11 +33,17 @@ func build(team_color: Color) -> void:
 	for a in LOOPING:
 		player.get_animation(a).loop_mode = Animation.LOOP_LINEAR
 
-	# realistic materials, camouflage by team; the pistol from the pack is replaced by our own guns
+	# what you see is the realistic Rocketbox soldier; the SWAT body underneath only drives its moves
 	for mi in skeleton.find_children("*", "MeshInstance3D", true, false):
-		if mi.name == "Pistol":
-			mi.visible = false
-	GearLook.dress(skeleton, 0 if team_color.b > team_color.r else 1)
+		mi.visible = false
+	var team := 0 if team_color.b > team_color.r else 1
+	var real: Node3D = BODY.instantiate()
+	real.rotation.y = PI
+	add_child(real)
+	body_skeleton = real.find_children("*", "Skeleton3D", true, false)[0]
+	for ap in real.find_children("*", "AnimationPlayer", true, false):
+		ap.queue_free()       # its only clip is a T-pose; the moves come from the SWAT skeleton
+	_dress_body(team)
 
 	_build_tree(player)
 
@@ -66,7 +72,64 @@ func build(team_color: Color) -> void:
 	pose = SwatPose.new()
 	pose.weapon_root = weapon_root
 	skeleton.add_child(pose)
+	var copy := BodyRetarget.new()
+	copy.setup(skeleton, body_skeleton)
+	skeleton.add_child(copy)    # after SwatPose, so it copies the finished pose
 	set_weapon("rifle")
+
+
+## The Rocketbox soldier's own textures (colour, bumps, shininess). The orange team's uniform is
+## warmed towards desert tan so the teams are easy to tell apart.
+const BODY := preload("res://assets/characters/soldier/soldier.fbx")
+const BODY_PARTS := ["body", "head", "helmet", "equipment"]
+const TEAM_TINT := [Color(0.95, 1.0, 1.08), Color(1.1, 1.0, 0.84)]
+static var _body_mats := {}
+static var _body_mesh: ArrayMesh
+
+var body_skeleton: Skeleton3D
+
+
+func _dress_body(team: int) -> void:
+	var mi: MeshInstance3D = body_skeleton.find_children("*", "MeshInstance3D", true, false)[0]
+	if _body_mesh == null:
+		# the same mesh without the pack's holstered pistol (the last part)
+		_body_mesh = mi.mesh.duplicate()
+		for i in range(_body_mesh.get_surface_count() - 1, -1, -1):
+			var m: Material = _body_mesh.surface_get_material(i)
+			if m and m.resource_name.ends_with("pistol"):
+				_body_mesh.surface_remove(i)
+	mi.mesh = _body_mesh
+	for i in _body_mesh.get_surface_count():
+		var m: Material = _body_mesh.surface_get_material(i)
+		var part := ""
+		for p in BODY_PARTS:
+			if m and m.resource_name.ends_with(p):
+				part = p
+		if part != "":
+			mi.set_surface_override_material(i, _body_mat(part, team))
+
+
+static func _body_mat(part: String, team: int) -> StandardMaterial3D:
+	var key := "%s_%d" % [part, team]
+	if _body_mats.has(key):
+		return _body_mats[key]
+	var base := "res://assets/characters/soldier/" + part
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = load(base + "_albedo.jpg")
+	if part != "head":
+		m.albedo_color = TEAM_TINT[team]
+	m.normal_enabled = true
+	m.normal_texture = load(base + "_normal.png")
+	m.roughness_texture = load(base + "_rough.jpg")
+	m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	m.roughness = 1.0
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	# a soft rim of light on the edges, so soldiers in the shade still stand out from the wall behind
+	m.rim_enabled = true
+	m.rim = 0.2
+	m.rim_tint = 0.6
+	_body_mats[key] = m
+	return m
 
 
 func _build_tree(player: AnimationPlayer) -> void:

@@ -247,52 +247,6 @@ def crate_atlas(cell=512):
     save("crate", tile(albedo), tile(blur(height, 1)), tile(rough), 8.0)
 
 
-def camo(name, palette, n=512):
-    """Original four-tone blotch camouflage on woven fabric, 0.6 m tile (uniforms)."""
-    x, y = grid(n)
-    a = noise(n, 3.2, lo=2, seed=50)
-    b = noise(n, 3.0, lo=3, seed=51)
-    c = noise(n, 2.6, lo=5, seed=52)
-    idx = np.zeros((n, n), int)
-    idx[a > 0.55] = 1
-    idx[(b > 0.6) & (idx == 0)] = 2
-    idx[c > 0.66] = 3
-    pal = np.array(palette, float)
-    albedo = pal[idx]
-    weave = 0.5 + 0.25 * np.sin(x * 2 * np.pi * 180) + 0.25 * np.sin(y * 2 * np.pi * 180)
-    fibre = noise(n, 0.5, lo=100, seed=53)
-    wear = noise(n, 2.4, seed=54)
-    albedo = albedo * (0.9 + 0.12 * weave[..., None] + 0.08 * (fibre[..., None] - 0.5)) * (0.92 + 0.12 * wear[..., None])
-    height = 0.6 * weave + 0.4 * fibre
-    rough = 0.88 + 0.06 * fibre
-    save(name, albedo, height, rough, 2.5)
-
-
-def cordura(n=512):
-    """Heavy nylon for vests and pouches, 0.4 m tile: coarse weave, webbing rows, scuffs. Tinted in game."""
-    x, y = grid(n)
-    weave = 0.5 + 0.25 * np.sign(np.sin(x * 2 * np.pi * 110)) * np.sign(np.sin(y * 2 * np.pi * 110))
-    webbing = (np.sin(y * 2 * np.pi * 10) > 0.55).astype(float)   # MOLLE-style straps
-    scuff = np.clip((noise(n, 1.8, lo=4, seed=55) - 0.7) * 4, 0, 1)
-    fibre = noise(n, 0.5, lo=120, seed=56)
-    shade = 0.75 + 0.06 * weave - 0.10 * webbing + 0.15 * scuff + 0.05 * (fibre - 0.5)
-    albedo = colorize(np.clip(shade, 0, 1), (0, 0, 0), (1, 1, 1))
-    height = 0.4 * weave + 1.2 * webbing + 0.2 * fibre
-    rough = 0.82 - 0.1 * webbing + 0.08 * scuff
-    save("cordura", albedo, blur(height, 1), rough, 3.0)
-
-
-def skin(n=256):
-    """Skin, 0.15 m tile: pores and slight blotchiness. Tinted in game."""
-    pores = noise(n, 0.4, lo=60, seed=57)
-    blotch = noise(n, 2.8, seed=58)
-    shade = 0.92 + 0.06 * (blotch - 0.5) - 0.04 * (pores > 0.7)
-    albedo = colorize(np.clip(shade, 0, 1), (0, 0, 0), (1, 1, 1))
-    height = 0.5 * pores
-    rough = 0.55 + 0.1 * pores
-    save("skin", albedo, height, rough, 1.0)
-
-
 if __name__ == "__main__":
     concrete_floor()
     block_wall()
@@ -303,7 +257,3 @@ if __name__ == "__main__":
     asphalt()
     wrap_film()
     crate_atlas()
-    camo("camo_urban", [(0.27, 0.30, 0.34), (0.19, 0.22, 0.27), (0.34, 0.36, 0.39), (0.13, 0.15, 0.18)])
-    camo("camo_desert", [(0.50, 0.42, 0.30), (0.40, 0.33, 0.23), (0.58, 0.51, 0.38), (0.30, 0.25, 0.18)])
-    cordura()
-    skin()
