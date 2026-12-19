@@ -16,6 +16,11 @@ var airborne := false
 var prone := 0.0
 var weapon_root: Node3D
 var grip_offset_left := 0.34
+## Read by BodyRetarget, which moves the gun to the realistic body's shoulder and puts its hands on it.
+var shoulder := Vector3.ZERO           # where the gun's butt was placed (skeleton space)
+var left_hand_local := Vector3.ZERO    # where the left hand holds the gun, in the gun's own space
+var right_hand_local := Vector3(0, -0.03, -0.01)
+var holding := false                   # true while the gun is out and in both hands
 
 var _ids := {}
 var _len := {}
@@ -62,12 +67,14 @@ func _process_modification() -> void:
 	_rotate_bone(sk, _ids["Chest"], -aim_pitch * 0.45 + lean_fwd * 0.4)
 	_rotate_bone(sk, _ids["Head"], -aim_pitch * 0.1 - lean_fwd - 1.1 * prone)
 
+	holding = false
 	if weapon_root == null or not weapon_root.visible:
 		return
+	holding = true
 
 	# 3. the gun sits at the right shoulder, pointing where the soldier aims
 	var chest := sk.get_bone_global_pose(_ids["Chest"])
-	var shoulder := chest.origin + Vector3(-0.13, 0.1, 0.02)
+	shoulder = chest.origin + Vector3(-0.13, 0.1, 0.02)
 	var pitch := aim_pitch - sprint * 0.75 + kick * 0.12 + prone * 1.42
 	var wb := Basis(Vector3.RIGHT, -pitch)
 	if sprint > 0.01:
@@ -81,11 +88,12 @@ func _process_modification() -> void:
 	weapon_root.transform = Transform3D(wb, origin)
 
 	# 4. both hands on the gun
-	var right_target := weapon_root.transform * Vector3(0, -0.03, -0.01)
-	var left_target := weapon_root.transform * Vector3(0, -0.02, grip_offset_left)
+	left_hand_local = Vector3(0, -0.02, grip_offset_left)
 	if r > 0.0:
 		# left hand goes to the magazine and back
-		left_target = left_target.lerp(weapon_root.transform * Vector3(0.05, -0.2, 0.15), r)
+		left_hand_local = left_hand_local.lerp(Vector3(0.05, -0.2, 0.15), r)
+	var right_target := weapon_root.transform * right_hand_local
+	var left_target := weapon_root.transform * left_hand_local
 	_two_bone(sk, _ids["UpperArm.R"], _ids["LowerArm.R"], right_target,
 		_len["arm_a.R"], _len["arm_b.R"], Vector3(-1, -0.7, -0.3))
 	_two_bone(sk, _ids["UpperArm.L"], _ids["LowerArm.L"], left_target,

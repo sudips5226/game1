@@ -74,6 +74,8 @@ func build(team_color: Color) -> void:
 	skeleton.add_child(pose)
 	var copy := BodyRetarget.new()
 	copy.setup(skeleton, body_skeleton)
+	copy.pose = pose
+	copy.weapon_root = weapon_root
 	skeleton.add_child(copy)    # after SwatPose, so it copies the finished pose
 	set_weapon("rifle")
 

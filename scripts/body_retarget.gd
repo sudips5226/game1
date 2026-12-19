@@ -100,13 +100,37 @@ func setup(src: Skeleton3D, p_target: Skeleton3D) -> void:
 				_curl[b] = THUMB_CURL
 
 
+## The gun's butt sits this far from the realistic body's upper chest (skeleton space: +z forward,
+## -x is the soldier's right). Wider and further forward than on the SWAT body: broader shoulders
+## and a plate carrier.
+const SHOULDER := Vector3(-0.17, 0.10, 0.09)
+## How much of the animations' wide stance to keep (1 = all). The SWAT moves stand with the feet
+## well apart, which looks bow-legged on a realistic body.
+const STANCE := 0.6
+
+var pose: SwatPose            # the SWAT pose modifier, for where the gun and hands go
+var weapon_root: Node3D
+
+var _bones := {}
+var _fixed := {}              # bones whose final global pose is set directly (IK)
+
+
+func _bone(n: String) -> int:
+	if not _bones.has(n):
+		_bones[n] = target.find_bone(n)
+	return _bones[n]
+
+
 func _process_modification() -> void:
 	var src := get_skeleton()
 	if src == null or target == null or not target.is_visible_in_tree():
 		return
 	var n := target.get_bone_count()
+	# 1. copy the SWAT pose: each bone's global pose, and its pose relative to its parent
 	var globals: Array[Transform3D] = []
+	var locals: Array[Transform3D] = []
 	globals.resize(n)
+	locals.resize(n)
 	for i in n:
 		var parent_g := Transform3D() if _parents[i] < 0 else globals[_parents[i]]
 		var g := parent_g * _rest_local[i]
@@ -120,7 +144,71 @@ func _process_modification() -> void:
 		elif _curl.has(i):
 			g.basis = g.basis * Basis(Vector3(0, 0, 1), -_curl[i])
 		globals[i] = g
-		var local := parent_g.affine_inverse() * g
+		locals[i] = parent_g.affine_inverse() * g
+	_fixed.clear()
+
+	# 2. feet a little closer together
+	var pelvis := globals[_bone("Bip01 Pelvis")].origin
+	for side in ["L", "R"]:
+		var foot := globals[_bone("Bip01 %s Foot" % side)].origin
+		foot.x = pelvis.x + (foot.x - pelvis.x) * STANCE
+		_ik(globals, _bone("Bip01 %s Thigh" % side), _bone("Bip01 %s Calf" % side), _bone("Bip01 %s Foot" % side),
+			foot, Vector3(0, 0, 1))
+
+	# 3. the gun at this body's shoulder, both hands on it
+	if pose and weapon_root and pose.holding:
+		var chest := globals[_bone("Bip01 Spine2")].origin
+		var w := weapon_root.transform
+		w.origin += (chest + SHOULDER) - pose.shoulder
+		weapon_root.transform = w
+		_ik(globals, _bone("Bip01 R UpperArm"), _bone("Bip01 R Forearm"), _bone("Bip01 R Hand"),
+			w * pose.right_hand_local, Vector3(-1, -0.7, -0.3))
+		_ik(globals, _bone("Bip01 L UpperArm"), _bone("Bip01 L Forearm"), _bone("Bip01 L Hand"),
+			w * pose.left_hand_local, Vector3(0.8, -1, -0.2))
+
+	# 4. write it out: bones moved by step 2 or 3 keep their new global pose, the rest keep
+	#    their pose relative to their parent (so fingers and toes follow the hands and feet)
+	var final: Array[Transform3D] = []
+	final.resize(n)
+	for i in n:
+		var parent_f := Transform3D() if _parents[i] < 0 else final[_parents[i]]
+		var local := locals[i]
+		if _fixed.has(i):
+			final[i] = globals[i]
+			local = parent_f.affine_inverse() * globals[i]
+		else:
+			final[i] = parent_f * local
 		target.set_bone_pose_rotation(i, local.basis.get_rotation_quaternion())
 		if i == _root:
 			target.set_bone_pose_position(i, local.origin)
+
+
+## Two-bone IK on the global poses: bends upper bone a and lower bone b so that c's origin reaches
+## target, with the middle joint pointing towards pole. c keeps its global rotation.
+func _ik(globals: Array[Transform3D], a: int, b: int, c: int, target_pos: Vector3, pole: Vector3) -> void:
+	if a < 0 or b < 0 or c < 0:
+		return
+	var s := globals[a].origin
+	var m := globals[b].origin
+	var e := globals[c].origin
+	var la := s.distance_to(m)
+	var lb := m.distance_to(e)
+	var to := target_pos - s
+	var d := clampf(to.length(), 0.02, la + lb - 0.002)
+	var dir := to.normalized()
+	var x := (la * la - lb * lb + d * d) / (2.0 * d)
+	var h := sqrt(maxf(la * la - x * x, 0.0))
+	var side := pole - dir * dir.dot(pole)
+	if side.length() < 0.001:
+		side = Vector3.UP
+	var mid := s + dir * x + side.normalized() * h
+	var end := s + dir * d
+	var r1 := Quaternion((m - s).normalized(), (mid - s).normalized())
+	globals[a].basis = Basis(r1) * globals[a].basis
+	var e1 := s + r1 * (e - s)
+	var r2 := Quaternion((e1 - mid).normalized(), (end - mid).normalized())
+	globals[b] = Transform3D(Basis(r2) * Basis(r1) * globals[b].basis, mid)
+	globals[c].origin = end
+	_fixed[a] = true
+	_fixed[b] = true
+	_fixed[c] = true
