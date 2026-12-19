@@ -24,14 +24,21 @@ var _death := 0.0
 var _current_weapon := "rifle"
 
 
+var mixamo := false     # moving with the Mixamo rifle animations (when the build has them)
+var _gait := ""
+var _deaths := 0
+
+
 func build(team_color: Color) -> void:
-	var body: Node3D = SCENE.instantiate()
+	mixamo = MixamoMoves.available()
+	var body: Node3D = MixamoMoves.make_driver() if mixamo else SCENE.instantiate()
 	body.rotation.y = PI          # the model faces +z; our soldiers face -z
 	add_child(body)
 	skeleton = body.find_children("*", "Skeleton3D", true, false)[0]
 	var player: AnimationPlayer = body.find_children("*", "AnimationPlayer", true, false)[0]
-	for a in LOOPING:
-		player.get_animation(a).loop_mode = Animation.LOOP_LINEAR
+	if not mixamo:
+		for a in LOOPING:
+			player.get_animation(a).loop_mode = Animation.LOOP_LINEAR
 
 	# what you see is the realistic Rocketbox soldier; the SWAT body underneath only drives its moves
 	for mi in skeleton.find_children("*", "MeshInstance3D", true, false):
@@ -69,11 +76,14 @@ func build(team_color: Color) -> void:
 	flash.visible = false
 	flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	pose = SwatPose.new()
+	pose = MixamoPose.new() if mixamo else SwatPose.new()
 	pose.weapon_root = weapon_root
 	skeleton.add_child(pose)
 	var copy := BodyRetarget.new()
-	copy.setup(skeleton, body_skeleton)
+	if mixamo:
+		copy.setup(skeleton, body_skeleton, BodyRetarget.mixamo_map(), "mixamorig_Hips")
+	else:
+		copy.setup(skeleton, body_skeleton)
 	copy.pose = pose
 	copy.weapon_root = weapon_root
 	skeleton.add_child(copy)    # after SwatPose, so it copies the finished pose
@@ -138,6 +148,12 @@ func _build_tree(player: AnimationPlayer) -> void:
 	tree = AnimationTree.new()
 	add_child(tree)
 	tree.anim_player = tree.get_path_to(player)
+	if mixamo:
+		tree.tree_root = MixamoMoves.make_tree()
+		tree.active = true
+		tree.set("parameters/state/transition_request", "alive")
+		_deaths = MixamoMoves.DEATHS.size()
+		return
 	var root := AnimationNodeBlendTree.new()
 
 	# running in any direction: x = right, y = forward (in metres per second / run speed)
@@ -202,7 +218,13 @@ func animate(delta: float, local_vel: Vector3, on_floor: bool, crouch: float, sp
 		aim_pitch: float, reload: float, dead: bool, prone := 0.0) -> void:
 	if dead:
 		if _death == 0.0:
-			tree.set("parameters/state/transition_request", "dead")
+			if mixamo:
+				var pick := randi() % _deaths
+				if crouch > 0.5:
+					pick = _deaths - 1     # the crouching death
+				tree.set("parameters/state/transition_request", "death_%d" % pick)
+			else:
+				tree.set("parameters/state/transition_request", "dead")
 			weapon_root.visible = false
 			pose.active = false
 		_death = minf(1.0, _death + delta)
@@ -213,13 +235,10 @@ func animate(delta: float, local_vel: Vector3, on_floor: bool, crouch: float, sp
 	var flat := Vector2(local_vel.x, -local_vel.z)
 	var speed := flat.length()
 	var dir := flat / maxf(speed, 0.01)
-	var amount := clampf(speed / 4.0, 0.0, 1.0)
-	tree.set("parameters/loco/blend_position", dir * amount)
-	# play the run cycle faster or slower to match the actual speed, so feet don't slide
-	var anim_speed := 1.0 if speed < 0.3 else clampf(speed / 4.6, 0.55, 1.6)
-	if crouch > 0.5:
-		anim_speed *= 0.8
-	tree.set("parameters/speed/scale", anim_speed)
+	if mixamo:
+		_animate_mixamo(delta, speed, dir, on_floor, crouch, sprinting, prone)
+	else:
+		_animate_swat(speed, dir, crouch)
 
 	_kick = move_toward(_kick, 0.0, delta * 5.0)
 	pose.aim_pitch = 0.0 if sprinting else aim_pitch
@@ -233,6 +252,43 @@ func animate(delta: float, local_vel: Vector3, on_floor: bool, crouch: float, sp
 	rotation.x = -1.42 * prone
 	position = Vector3(0, 0.18 * prone, 0.9 * prone)
 	pose.prone = prone
+
+
+## Picks the way of moving (walk, run, sprint or crouched walk) from the speed, the direction
+## blend from the direction, and plays the clip just fast enough for the feet to keep up.
+func _animate_mixamo(delta: float, speed: float, dir: Vector2, on_floor: bool, crouch: float,
+		sprinting: bool, prone: float) -> void:
+	var gait := _gait
+	if crouch > 0.5 or prone > 0.5:
+		gait = "walk_crouching"
+	elif sprinting and speed > 3.0:
+		gait = "sprint"
+	elif speed > 3.2 or (speed > 2.6 and _gait == "run"):
+		gait = "run"
+	else:
+		gait = "walk"
+	if gait != _gait:
+		_gait = gait
+		tree.set("parameters/gait/transition_request", gait)
+	tree.set("parameters/" + gait + "/blend_position", dir)
+	tree.set("parameters/idle/transition_request", "crouch" if crouch > 0.5 else "stand")
+	var moving := clampf((speed - 0.15) / 0.6, 0.0, 1.0)
+	var m: float = tree.get("parameters/move/blend_amount")
+	tree.set("parameters/move/blend_amount", move_toward(m, moving, delta * 6.0))
+	var clip_speed: float = MixamoMoves.GAITS[gait.replace("_", " ")]
+	tree.set("parameters/pace/scale", clampf(speed / clip_speed, 0.6, 1.6) if speed > 0.3 else 1.0)
+	var a: float = tree.get("parameters/air/blend_amount")
+	tree.set("parameters/air/blend_amount", move_toward(a, 0.0 if on_floor else 1.0, delta * 5.0))
+
+
+func _animate_swat(speed: float, dir: Vector2, crouch: float) -> void:
+	var amount := clampf(speed / 4.0, 0.0, 1.0)
+	tree.set("parameters/loco/blend_position", dir * amount)
+	# play the run cycle faster or slower to match the actual speed, so feet don't slide
+	var anim_speed := 1.0 if speed < 0.3 else clampf(speed / 4.6, 0.55, 1.6)
+	if crouch > 0.5:
+		anim_speed *= 0.8
+	tree.set("parameters/speed/scale", anim_speed)
 
 
 # --- weapon models (built from parts and merged into one mesh per gun; they point along +z) ---
